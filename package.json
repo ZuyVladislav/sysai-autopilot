@@ -1,0 +1,11 @@
+{
+  "name": "sysai-autopilot",
+  "version": "1.0.0",
+  "description": "SysAI - Virtual Autonomous System Administrator powered by RustDesk, Gemini Vision and DeepSeek",
+  "type": "module",
+  "main": "bot.mjs",
+  "scripts": {
+    "start": "node bot.mjs"
+  },
+  "dependencies": {}
+}

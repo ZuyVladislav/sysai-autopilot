@@ -1,0 +1,49 @@
+services:
+  hbbs:
+    container_name: sysai-hbbs
+    image: rustdesk/rustdesk-server:latest
+    command: hbbs -r ${RUSTDESK_HOST:-127.0.0.1}:21117
+    volumes:
+      - ./server-data:/root
+    network_mode: host
+    restart: unless-stopped
+
+  hbbr:
+    container_name: sysai-hbbr
+    image: rustdesk/rustdesk-server:latest
+    command: hbbr
+    volumes:
+      - ./server-data:/root
+    network_mode: host
+    restart: unless-stopped
+
+  sysai-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sysai-agent
+    restart: unless-stopped
+    shm_size: 1gb
+    env_file:
+      - .env
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - OWNER_TELEGRAM_ID=${OWNER_TELEGRAM_ID}
+      - DEFAULT_TARGET_ID=${DEFAULT_TARGET_ID:-}
+      - RUSTDESK_HOST=${RUSTDESK_HOST:-127.0.0.1}
+      - RUSTDESK_KEY=${RUSTDESK_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    volumes:
+      - ./bot.mjs:/app/bot.mjs
+      - ./entrypoint.sh:/app/entrypoint.sh
+      - sysai_agent_config:/home/sysai/.config
+    network_mode: host
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+volumes:
+  sysai_agent_config:
