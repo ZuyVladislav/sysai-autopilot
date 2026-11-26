@@ -256,12 +256,16 @@ class InvestigationEngine:
         # Обязательная фаза Read-Only Verify после мутации
         self._store.update_incident(stored.incident_id, state="VERIFY")
         verify_evidence: list[EvidenceItem] = []
+        verify_ok = True
         for check in stored.plan.verify_checks:
-            ev = await client.collect(check.collector, check.params)
-            self._store.save_evidence(stored.incident_id, ev)
-            verify_evidence.append(ev)
+            try:
+                ev = await client.collect(check.collector, check.params)
+                self._store.save_evidence(stored.incident_id, ev)
+                verify_evidence.append(ev)
+            except AgentRpcError:
+                verify_ok = False
 
-        final_plan_status = "VERIFIED" if exec_res.executed else "FAILED"
+        final_plan_status = "VERIFIED" if (exec_res.executed and verify_ok) else "FAILED"
         self._store.update_plan_status(
             plan_id,
             status=final_plan_status,
@@ -270,7 +274,7 @@ class InvestigationEngine:
         )
         self._store.update_incident(
             stored.incident_id,
-            state="RESOLVED" if exec_res.executed else "VERIFICATION_FAILED",
+            state="RESOLVED" if (exec_res.executed and verify_ok) else "VERIFICATION_FAILED",
         )
 
         return ExecutionVerificationReport(
