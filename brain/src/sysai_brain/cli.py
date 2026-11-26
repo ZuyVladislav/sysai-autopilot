@@ -35,10 +35,14 @@ app = typer.Typer(
 runbook_app = typer.Typer(help="Управление и валидация YAML Runbooks.")
 host_app = typer.Typer(help="Read-Only диагностика целевых узлов.")
 plan_app = typer.Typer(help="Просмотр, подтверждение и отклонение планов ремонта (HITL).")
+mcp_app = typer.Typer(help="MCP-сервер SysAI v2.")
+bot_app = typer.Typer(help="Telegram HITL-бот SysAI v2.")
 
 app.add_typer(runbook_app, name="runbook")
 app.add_typer(host_app, name="host")
 app.add_typer(plan_app, name="plan")
+app.add_typer(mcp_app, name="mcp")
+app.add_typer(bot_app, name="bot")
 
 
 @app.callback()
@@ -299,6 +303,65 @@ def plan_reject(
     )
     updated = broker.reject_plan(plan_id, approver)
     typer.echo(json.dumps({"plan_id": updated.plan_id, "status": updated.status}, indent=2))
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Запустить MCP-сервер SysAI v2 поверх stdio."""
+    from sysai_brain.mcp_server import build_fastmcp_server
+
+    cfg = BrainConfig.from_file(config)
+    mcp = build_fastmcp_server(cfg)
+    mcp.run()
+
+
+@bot_app.command("serve")
+def bot_serve(
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Запустить Telegram HITL-бота (long-polling)."""
+    import os
+
+    from sysai_brain.interfaces.telegram.bot import HttpxTelegramSender, TelegramHitlBot
+
+    cfg = BrainConfig.from_file(config)
+    token = os.environ.get(cfg.telegram.bot_token_env, "").strip()
+    if not token:
+        typer.echo(
+            f"Ошибка: не задана переменная окружения {cfg.telegram.bot_token_env}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    store = SQLiteStore(cfg.brain.db_path)
+    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
+    llm = build_llm_provider(cfg.llm)
+    priv = load_private_key(cfg.approval.private_key_path)
+    broker = ApprovalBroker(
+        store=store,
+        private_key=priv,
+        key_id=cfg.approval.key_id,
+        allowed_approvers=cfg.approval.allowed_approvers,
+        ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+    engine = InvestigationEngine(
+        store=store,
+        runbooks=runbooks,
+        llm=llm,
+        approval_broker=broker,
+        approval_ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+    sender = HttpxTelegramSender(token)
+    bot = TelegramHitlBot(
+        config=cfg,
+        store=store,
+        engine=engine,
+        broker=broker,
+        sender=sender,
+    )
+    asyncio.run(bot.run_polling(sender))
 
 
 if __name__ == "__main__":

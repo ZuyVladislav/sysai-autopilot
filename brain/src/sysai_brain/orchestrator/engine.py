@@ -283,3 +283,62 @@ class InvestigationEngine:
             verification_evidence=verify_evidence,
             status=final_plan_status,
         )
+
+    async def execute_already_approved(
+        self,
+        *,
+        client: AgentClient,
+        plan_id: str,
+    ) -> ExecutionVerificationReport:
+        """Исполняет ТОЛЬКО план, заранее подтверждённый человеком (статус APPROVED + Ed25519 токен).
+
+        Используется внешними шлюзами (например, MCP-сервером), которые не имеют права сами
+        выпускать ApprovalToken от имени человека.
+        """
+        stored = self._store.get_plan(plan_id)
+        if (
+            stored.status != "APPROVED"
+            or stored.approval_token is None
+            or stored.approver_id is None
+        ):
+            raise PermissionError(
+                f"План '{plan_id}' не подтверждён человеком (текущий статус: {stored.status}). "
+                "Сначала подтвердите план через CLI (`sysai plan approve`) или Telegram HITL."
+            )
+
+        self._store.update_incident(stored.incident_id, state="EXECUTE_GATED")
+        try:
+            exec_res = await client.execute(stored.plan, stored.approval_token)
+        except Exception:
+            self._store.update_plan_status(plan_id, status="FAILED")
+            self._store.update_incident(stored.incident_id, state="EXECUTION_FAILED")
+            raise
+
+        self._store.update_incident(stored.incident_id, state="VERIFY")
+        verify_evidence: list[EvidenceItem] = []
+        for check in stored.plan.verify_checks:
+            ev = await client.collect(check.collector, check.params)
+            self._store.save_evidence(stored.incident_id, ev)
+            verify_evidence.append(ev)
+
+        final_plan_status = "VERIFIED" if exec_res.executed else "FAILED"
+        self._store.update_plan_status(
+            plan_id,
+            status=final_plan_status,
+            execution_result=exec_res,
+            verification_evidence=verify_evidence,
+        )
+        self._store.update_incident(
+            stored.incident_id,
+            state="RESOLVED" if exec_res.executed else "VERIFICATION_FAILED",
+        )
+        return ExecutionVerificationReport(
+            plan_id=stored.plan_id,
+            incident_id=stored.incident_id,
+            host_id=stored.host_id,
+            approver_id=stored.approver_id,
+            plan_hash=stored.plan_hash,
+            execution_result=exec_res,
+            verification_evidence=verify_evidence,
+            status=final_plan_status,
+        )

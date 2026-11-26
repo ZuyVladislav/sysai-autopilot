@@ -9,6 +9,7 @@ default = []
 desktop-screen = []
 
 [dependencies]
+base64.workspace = true
 chrono.workspace = true
 regex.workspace = true
 serde.workspace = true

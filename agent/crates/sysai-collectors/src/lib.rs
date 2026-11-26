@@ -852,9 +852,102 @@ fn collect_screen_capture(cfg: &CollectorRuntimeConfig) -> Result<(String, Value
         ));
     }
 
-    Err(CollectorError::Execution(
-        "screen.capture активируется с Cargo feature `desktop-screen` (PR #5)".to_owned(),
+    // Изолированный тестовый/песочный режим для воспроизводимых проверок без GUI-дисплея
+    if let Ok(sandbox_file) = std::env::var("SYSAI_SANDBOX_SCREEN_FILE") {
+        let bytes = fs::read(&sandbox_file).map_err(|e| {
+            CollectorError::Execution(format!("не удалось прочитать sandbox screen: {e}"))
+        })?;
+        return encode_screen_bytes(&bytes, cfg.max_output_bytes, "sandbox");
+    }
+
+    #[cfg(not(feature = "desktop-screen"))]
+    {
+        Err(CollectorError::Execution(
+            "бинарник собран в headless-профиле без feature `desktop-screen`".to_owned(),
+        ))
+    }
+
+    #[cfg(feature = "desktop-screen")]
+    {
+        capture_live_screen(cfg.max_output_bytes)
+    }
+}
+
+fn encode_screen_bytes(
+    bytes: &[u8],
+    max_output_bytes: usize,
+    source: &str,
+) -> Result<(String, Value), CollectorError> {
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use base64::Engine as _;
+
+    if bytes.is_empty() {
+        return Err(CollectorError::Execution("пустой снимок экрана".to_owned()));
+    }
+    if bytes.len() > max_output_bytes.saturating_mul(8) {
+        return Err(CollectorError::Execution(format!(
+            "размер снимка ({} байт) превышает лимит",
+            bytes.len()
+        )));
+    }
+    let digest = sysai_protocol::sha256_hex(bytes);
+    let b64 = BASE64.encode(bytes);
+    let summary = format!(
+        "Read-Only снимок экрана ({source}): {} байт, sha256={}",
+        bytes.len(),
+        &digest[..12]
+    );
+    Ok((
+        summary,
+        json!({
+            "mime_type": "image/png",
+            "source": source,
+            "size_bytes": bytes.len(),
+            "sha256": digest,
+            "image_b64": b64,
+        }),
     ))
+}
+
+#[cfg(feature = "desktop-screen")]
+fn capture_live_screen(max_output_bytes: usize) -> Result<(String, Value), CollectorError> {
+    let tmp_path = std::env::temp_dir().join(format!("sysai-screen-{}.png", Uuid::now_v7()));
+
+    #[cfg(not(target_os = "windows"))]
+    let captured = {
+        let path_str = tmp_path.to_string_lossy().into_owned();
+        let ok = Command::new("grim")
+            .arg(&path_str)
+            .status()
+            .is_ok_and(|s| s.success())
+            || Command::new("maim")
+                .args(["-u", &path_str])
+                .status()
+                .is_ok_and(|s| s.success())
+            || Command::new("import")
+                .args(["-window", "root", &path_str])
+                .status()
+                .is_ok_and(|s| s.success());
+        ok
+    };
+
+    #[cfg(target_os = "windows")]
+    let captured = {
+        let _ = &tmp_path;
+        false
+    };
+
+    if !captured || !tmp_path.is_file() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CollectorError::Execution(
+            "захват экрана недоступен на текущем дисплее (установите grim/maim/import или используйте SYSAI_SANDBOX_SCREEN_FILE)"
+                .to_owned(),
+        ));
+    }
+
+    let bytes = fs::read(&tmp_path).map_err(|e| CollectorError::Execution(e.to_string()))?;
+    let _ = fs::remove_file(&tmp_path);
+    encode_screen_bytes(&bytes, max_output_bytes, "desktop-screen")
 }
 
 #[cfg(test)]
