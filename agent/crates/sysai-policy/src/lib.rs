@@ -1,5 +1,11 @@
-//! Каркас движка политики `sysai-policy` (полная реализация Policy-Gate и Ed25519 в PR #3).
+//! Движок политики безопасности `sysai-policy` (конфигурация `policy.toml` + fail-closed gate).
 
+pub mod config;
+
+pub use config::{
+    AgentPolicyConfig, AuditConfig, CollectorsConfig, PolicyConfigError, RemediationConfig,
+    TransportConfig,
+};
 use sysai_protocol::{ActionSpec, PolicyMode};
 
 /// Базовое решение политики (fail-closed по умолчанию).
@@ -9,7 +15,7 @@ pub enum PolicyDecision {
     Deny(String),
 }
 
-/// Минимальная заготовка fail-closed проверки для каркаса PR #1.
+/// Fail-closed проверка режима (полная криптографическая проверка Ed25519 добавляется в PR #3).
 pub fn evaluate_default_mode(mode: PolicyMode, action: &ActionSpec) -> PolicyDecision {
     match mode {
         PolicyMode::ReadOnly => PolicyDecision::Deny(format!(
@@ -25,10 +31,21 @@ pub fn evaluate_default_mode(mode: PolicyMode, action: &ActionSpec) -> PolicyDec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn read_only_mode_always_denies_mutations() {
         let decision = evaluate_default_mode(PolicyMode::ReadOnly, &ActionSpec::NetFlushDns {});
         assert!(matches!(decision, PolicyDecision::Deny(_)));
+    }
+
+    #[test]
+    fn example_policy_toml_parses_in_safe_read_only_mode() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let example_path = manifest_dir.join("../../../configs/policy.example.toml");
+        let cfg = AgentPolicyConfig::from_file(&example_path).expect("parse example policy");
+        assert_eq!(cfg.mode, PolicyMode::ReadOnly);
+        assert!(!cfg.collectors.allow_screen_capture);
+        assert!(cfg.advertised_allowed_actions().is_empty());
     }
 }

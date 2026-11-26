@@ -5,7 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sysai-protocol = { path = "../sysai-protocol" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
