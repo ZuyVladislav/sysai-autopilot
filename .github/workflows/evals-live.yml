@@ -46,10 +46,15 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          API_KEY_ENV="DEEPSEEK_API_KEY"
+          if [ "${{ inputs.provider }}" = "gemini" ]; then
+            API_KEY_ENV="GEMINI_API_KEY"
+          fi
           uv run --python 3.12 sysai eval run \
             --runs "${{ inputs.runs }}" \
             --provider "${{ inputs.provider }}" \
             --model "${{ inputs.model }}" \
+            --api-key-env "$API_KEY_ENV" \
             --repo-root .. \
             --min-worst-case 0.85
 
