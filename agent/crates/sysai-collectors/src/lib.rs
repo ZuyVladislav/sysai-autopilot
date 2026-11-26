@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sysai_protocol::{CollectRequest, CollectorKind, EvidenceItem};
 use sysai_redactor::redact_json_value;
-use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
+use sysinfo::{Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -199,10 +199,15 @@ fn collect_proc_top(params: &Value) -> Result<(String, Value), CollectorError> {
         .map_err(|e| CollectorError::InvalidParams(e.to_string()))?;
     let limit = parsed.limit.clamp(1, 100);
 
+    let refresh_kind = ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .with_cmd(UpdateKind::Always)
+        .with_exe(UpdateKind::Always);
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
     std::thread::sleep(Duration::from_millis(80));
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
 
     let filter_lower = parsed.name_filter.as_deref().map(str::to_lowercase);
 
@@ -211,10 +216,17 @@ fn collect_proc_top(params: &Value) -> Result<(String, Value), CollectorError> {
         .values()
         .filter(|p| {
             filter_lower.as_ref().is_none_or(|needle| {
-                p.name()
+                let name_match = p
+                    .name()
                     .to_string_lossy()
                     .to_lowercase()
-                    .contains(needle.as_str())
+                    .contains(needle.as_str());
+                let cmd_match = p.cmd().iter().any(|arg| {
+                    arg.to_string_lossy()
+                        .to_lowercase()
+                        .contains(needle.as_str())
+                });
+                name_match || cmd_match
             })
         })
         .map(|p| {

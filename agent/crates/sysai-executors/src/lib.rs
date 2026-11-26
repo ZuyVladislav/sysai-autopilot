@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{json, Value};
 use sysai_policy::{AgentPolicyConfig, AuthorizedExecution};
 use sysai_protocol::ActionSpec;
-use sysinfo::{Pid, ProcessesToUpdate, Signal, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 use walkdir::WalkDir;
 
 /// Список поддерживаемых идентификаторов безопасных действий в протоколе v1.
@@ -332,8 +332,11 @@ fn exec_proc_terminate(
         ));
     }
 
+    let refresh_kind = ProcessRefreshKind::nothing()
+        .with_exe(UpdateKind::Always)
+        .with_cmd(UpdateKind::Always);
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
 
     let Some(proc_info) = sys.process(Pid::from_u32(pid)) else {
         return Err(ExecutorError::PreconditionFailed(format!(

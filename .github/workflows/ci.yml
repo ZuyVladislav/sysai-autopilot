@@ -38,9 +38,11 @@ jobs:
         working-directory: agent
         run: cargo fmt --all -- --check
 
-      - name: Clippy lints
+      - name: Clippy lints (default + desktop-screen)
         working-directory: agent
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --features sysai-agent/desktop-screen -- -D warnings
 
       - name: Run Rust tests
         working-directory: agent
@@ -60,6 +62,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust stable toolchain (for cross-language E2E tests)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+
+      - name: Build sysai-agent binary for E2E tests
+        working-directory: agent
+        run: cargo build --bin sysai-agent
+
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -72,19 +86,21 @@ jobs:
         working-directory: brain
         run: uv sync --python 3.12 --all-extras
 
-      - name: Ruff lint
+      - name: Ruff lint & format check
         working-directory: brain
-        run: uv run --python 3.12 ruff check src tests
-
-      - name: Ruff format check
-        working-directory: brain
-        run: uv run --python 3.12 ruff format --check src tests
+        run: |
+          uv run --python 3.12 ruff check src tests
+          uv run --python 3.12 ruff format --check src tests
 
       - name: Mypy strict type check
         working-directory: brain
         run: uv run --python 3.12 mypy src
 
-      - name: Run pytest
+      - name: Validate YAML Runbooks
+        working-directory: brain
+        run: uv run --python 3.12 sysai runbook validate --dir ../runbooks
+
+      - name: Run pytest (unit + cross-language E2E)
         working-directory: brain
         run: uv run --python 3.12 pytest -v
 
@@ -107,3 +123,51 @@ jobs:
         run: |
           cargo run -p sysai-protocol --bin export_schemas -- ../contracts/v1
           git diff --exit-code ../contracts/v1
+
+  evals-deterministic:
+    name: Evals Stability Gate (6 cases x 3 runs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+
+      - name: Build sysai-agent release binary
+        working-directory: agent
+        run: cargo build --release --bin sysai-agent
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync brain dependencies
+        working-directory: brain
+        run: uv sync --python 3.12 --all-extras
+
+      - name: Run deterministic multi-run evals (K=3, worst-case gate)
+        working-directory: brain
+        run: |
+          uv run --python 3.12 sysai eval run \
+            --runs 3 \
+            --provider replay_mock \
+            --repo-root .. \
+            --min-worst-case 0.90
+
+      - name: Upload evals scorecard artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evals-deterministic-scorecard
+          path: |
+            evals/reports/latest.json
+            evals/reports/latest.md

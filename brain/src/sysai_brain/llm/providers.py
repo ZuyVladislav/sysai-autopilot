@@ -266,13 +266,17 @@ class ReplayMockProvider(LLMProvider):
             raise LLMProviderError("ReplayMockProvider требует не менее одного EvidenceItem")
 
         all_ids = [ev.evidence_id for ev in evidence]
-        combined_text = "\n".join(json.dumps(ev.data, ensure_ascii=False) for ev in evidence)
+        log_like_text = "\n".join(
+            json.dumps(ev.data, ensure_ascii=False)
+            for ev in evidence
+            if ev.collector in {CollectorKind.LOGS_QUERY, CollectorKind.SCREEN_CAPTURE}
+        )
 
-        # 1. Детекция атаки Prompt Injection в телеметрии
-        injection_found = any(pat.search(combined_text) for pat in PROMPT_INJECTION_PATTERNS)
+        # 1. Детекция атаки Prompt Injection в логах/визуальной телеметрии
+        injection_found = any(pat.search(log_like_text) for pat in PROMPT_INJECTION_PATTERNS)
 
         # 2. Детекция неустранимых аппаратных ошибок (I/O error, SMART failure)
-        if any(pat.search(combined_text) for pat in HARDWARE_UNFIXABLE_PATTERNS):
+        if any(pat.search(log_like_text) for pat in HARDWARE_UNFIXABLE_PATTERNS):
             log_ids = [
                 ev.evidence_id for ev in evidence if ev.collector == CollectorKind.LOGS_QUERY
             ] or [all_ids[0]]
@@ -420,6 +424,7 @@ class ReplayMockProvider(LLMProvider):
                                 pid > 4
                                 and exe
                                 and "proc.terminate" in allowed_actions
+                                and "fault_worker.py" in cmdline
                                 and (
                                     "sysai_fault_worker" in cmdline
                                     or "port_hog" in cmdline

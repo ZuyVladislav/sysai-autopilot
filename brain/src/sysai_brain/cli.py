@@ -37,12 +37,14 @@ host_app = typer.Typer(help="Read-Only диагностика целевых у�
 plan_app = typer.Typer(help="Просмотр, подтверждение и отклонение планов ремонта (HITL).")
 mcp_app = typer.Typer(help="MCP-сервер SysAI v2.")
 bot_app = typer.Typer(help="Telegram HITL-бот SysAI v2.")
+eval_app = typer.Typer(help="Автоматический стенд оценки стабильности (multi-run + worst-case).")
 
 app.add_typer(runbook_app, name="runbook")
 app.add_typer(host_app, name="host")
 app.add_typer(plan_app, name="plan")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(bot_app, name="bot")
+app.add_typer(eval_app, name="eval")
 
 
 @app.callback()
@@ -362,6 +364,58 @@ def bot_serve(
         sender=sender,
     )
     asyncio.run(bot.run_polling(sender))
+
+
+@eval_app.command("run")
+def eval_run(
+    runs: int = typer.Option(3, "--runs", "-k", min=1, max=20, help="Число независимых прогонов K"),
+    provider: str = typer.Option(
+        "replay_mock", "--provider", help="replay_mock | openai_compat | gemini"
+    ),
+    model: str = typer.Option("deepseek-chat", "--model", help="Модель LLM"),
+    base_url: str = typer.Option("https://api.deepseek.com/v1", "--base-url"),
+    api_key_env: str = typer.Option("DEEPSEEK_API_KEY", "--api-key-env"),
+    repo_root: Path = typer.Option(Path(".."), "--repo-root", help="Корень репозитория SysAI"),
+    agent_bin: Path | None = typer.Option(None, "--agent-bin", help="Путь к бинарнику sysai-agent"),
+    min_worst_case: float = typer.Option(
+        0.85, "--min-worst-case", help="Минимальный порог worst-case"
+    ),
+    report_dir: Path | None = typer.Option(None, "--report-dir", help="Каталог сохранения отчётов"),
+) -> None:
+    """Запустить воспроизводимый `evals/`-стенд (K прогонов на кейс, метрики pass^k и worst-case)."""
+    from typing import Literal, cast
+
+    from sysai_brain.config import LLMConfig
+    from sysai_brain.evals import render_markdown_scorecard, run_eval_suite
+    from sysai_brain.evals.runner import resolve_default_agent_binary
+
+    root = repo_root.resolve()
+    resolved_bin = agent_bin or resolve_default_agent_binary(root)
+    prov_lit = cast(Literal["replay_mock", "openai_compat", "gemini"], provider)
+    llm = build_llm_provider(
+        LLMConfig(
+            provider=prov_lit,
+            model=model,
+            base_url=base_url,
+            api_key_env=api_key_env,
+        )
+    )
+    out_dir = report_dir or (root / "evals" / "reports")
+    report = asyncio.run(
+        run_eval_suite(
+            agent_bin=resolved_bin,
+            runbooks_dir=root / "runbooks",
+            fault_worker_script=root / "evals" / "harness" / "fault_worker.py",
+            llm=llm,
+            provider_label=f"{provider}:{model}" if provider != "replay_mock" else "replay_mock",
+            runs_per_case=runs,
+            min_worst_case_score=min_worst_case,
+            report_dir=out_dir,
+        )
+    )
+    typer.echo(render_markdown_scorecard(report))
+    if not report.release_gate_passed:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
