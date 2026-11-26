@@ -1,0 +1,38 @@
+{
+  "approval_token_payload": {
+    "action_id": "service.restart",
+    "approver_id": "operator:local",
+    "expires_at": "2026-11-26T12:05:00Z",
+    "host_id": "srv-01",
+    "issued_at": "2026-11-26T12:00:00Z",
+    "plan_hash": "26281b10f3681ffb5139ad1a9f94b25e14a2ff0fd0a58fb674a1345de83a756b",
+    "token_id": "01936a1b-0000-7000-8000-000000000001"
+  },
+  "approval_token_payload_canonical_json": "{\"action_id\":\"service.restart\",\"approver_id\":\"operator:local\",\"expires_at\":\"2026-11-26T12:05:00Z\",\"host_id\":\"srv-01\",\"issued_at\":\"2026-11-26T12:00:00Z\",\"plan_hash\":\"26281b10f3681ffb5139ad1a9f94b25e14a2ff0fd0a58fb674a1345de83a756b\",\"token_id\":\"01936a1b-0000-7000-8000-000000000001\"}",
+  "protocol_version": "1.0",
+  "remediation_plan": {
+    "action": {
+      "action_id": "service.restart",
+      "service_name": "nginx"
+    },
+    "blast_radius": "Кратковременный перезапуск nginx на srv-01",
+    "cited_evidence_ids": [
+      "ev-001"
+    ],
+    "diagnosis_summary": "Служба nginx остановлена",
+    "host_id": "srv-01",
+    "plan_id": "plan-vector-001",
+    "risk_level": "low",
+    "verify_checks": [
+      {
+        "assertion": "status == active",
+        "collector": "service.status",
+        "params": {
+          "service_name": "nginx"
+        }
+      }
+    ]
+  },
+  "remediation_plan_canonical_json": "{\"action\":{\"action_id\":\"service.restart\",\"service_name\":\"nginx\"},\"blast_radius\":\"Кратковременный перезапуск nginx на srv-01\",\"cited_evidence_ids\":[\"ev-001\"],\"diagnosis_summary\":\"Служба nginx остановлена\",\"host_id\":\"srv-01\",\"plan_id\":\"plan-vector-001\",\"risk_level\":\"low\",\"verify_checks\":[{\"assertion\":\"status == active\",\"collector\":\"service.status\",\"params\":{\"service_name\":\"nginx\"}}]}",
+  "remediation_plan_sha256": "26281b10f3681ffb5139ad1a9f94b25e14a2ff0fd0a58fb674a1345de83a756b"
+}

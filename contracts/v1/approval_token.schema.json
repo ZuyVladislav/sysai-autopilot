@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ApprovalTokenPayload": {
+      "description": "Подписываемая полезная нагрузка одноразового токена подтверждения (`ApprovalToken`).",
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "approver_id": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "issued_at": {
+          "type": "string"
+        },
+        "plan_hash": {
+          "type": "string"
+        },
+        "token_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action_id",
+        "approver_id",
+        "expires_at",
+        "host_id",
+        "issued_at",
+        "plan_hash",
+        "token_id"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Криптографически подписанный токен подтверждения человека (HITL).",
+  "properties": {
+    "key_id": {
+      "type": "string"
+    },
+    "payload": {
+      "$ref": "#/definitions/ApprovalTokenPayload"
+    },
+    "signature_b64": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "key_id",
+    "payload",
+    "signature_b64"
+  ],
+  "title": "ApprovalToken",
+  "type": "object"
+}

@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-check:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+
+      - name: Check formatting
+        working-directory: agent
+        run: cargo fmt --all -- --check
+
+      - name: Clippy lints
+        working-directory: agent
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        working-directory: agent
+        run: cargo test --workspace
+
+      - name: Build sysai-agent binary
+        working-directory: agent
+        run: cargo build --bin sysai-agent
+
+  python-check:
+    name: Python (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        working-directory: brain
+        run: uv sync --python 3.12 --all-extras
+
+      - name: Ruff lint
+        working-directory: brain
+        run: uv run --python 3.12 ruff check src tests
+
+      - name: Ruff format check
+        working-directory: brain
+        run: uv run --python 3.12 ruff format --check src tests
+
+      - name: Mypy strict type check
+        working-directory: brain
+        run: uv run --python 3.12 mypy src
+
+      - name: Run pytest
+        working-directory: brain
+        run: uv run --python 3.12 pytest -v
+
+  contract-drift-check:
+    name: Contract Schema Drift Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+
+      - name: Regenerate JSON Schemas and verify no drift
+        working-directory: agent
+        run: |
+          cargo run -p sysai-protocol --bin export_schemas -- ../contracts/v1
+          git diff --exit-code ../contracts/v1

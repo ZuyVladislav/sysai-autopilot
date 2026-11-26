@@ -1,0 +1,12 @@
+[package]
+name = "sysai-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sysai-protocol = { path = "../sysai-protocol" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

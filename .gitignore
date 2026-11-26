@@ -1,14 +1,50 @@
+# Секреты и локальное окружение
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.token
+*.secret
+
+# Базы данных, журналы аудита и временные файлы
+*.db
+*.sqlite
+*.sqlite*
+*.log
+*.jsonl
 data/
 server-data/
-node_modules/
-*.deb
-*.sqlite*
-*.db
-*.log
-*.jsc
-*.bak*
+evals/reports/*.json
+evals/reports/*.md
+!evals/reports/.gitkeep
+
+# Rust
+/agent/target/
+**/target/
+Cargo.rs.bk
+
+# Python / uv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# ОС и IDE
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+
+# Служебные каталоги ИИ-агентов
+.codex/
+.claude/
+.cursor/
+.gemini/

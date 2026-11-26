@@ -1,0 +1,44 @@
+# Шаблон конфигурации sysai-brain
+
+[brain]
+db_path = "./sysai-brain.db"
+runbooks_dir = "./runbooks"
+approval_ttl_secs = 300
+max_collect_steps = 8
+
+[llm]
+# Варианты: "replay_mock" | "openai_compat" | "gemini"
+provider = "openai_compat"
+model = "deepseek-chat"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+timeout_secs = 30
+
+[vision]
+enabled = false
+# "ocr_only" | "vlm"
+mode = "ocr_only"
+
+[approval]
+key_id = "operator-main"
+# Путь к файлу с приватным Ed25519 ключом (генерируется командой `sysai keygen`)
+private_key_path = "./secrets/approver.ed25519.key"
+allowed_approvers = ["operator:local"]
+
+[telegram]
+enabled = false
+bot_token_env = "TELEGRAM_BOT_TOKEN"
+allowed_user_ids = []
+
+[[hosts]]
+host_id = "local-node"
+transport = "stdio"
+agent_bin = "sysai-agent"
+policy_path = "./configs/policy.example.toml"
+
+# Пример удалённого хоста по HTTP/LAN/VPN:
+# [[hosts]]
+# host_id = "office-win-01"
+# transport = "http"
+# endpoint = "http://10.8.0.15:7443/rpc"
+# bearer_token_env = "SYSAI_AGENT_TOKEN"

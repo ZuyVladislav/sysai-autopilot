@@ -1,0 +1,64 @@
+# Шаблон политики безопасности sysai-agent (fail-closed по умолчанию)
+# Режимы: "read_only" (рекомендуется на старте) | "gated_remediation"
+
+host_id = "host-example-01"
+mode = "read_only"
+
+[transport]
+# Для HTTP-режима: биндинг по умолчанию строго на loopback
+listen_addr = "127.0.0.1:7443"
+# Токен передаётся через переменную окружения SYSAI_AGENT_TOKEN (не храните секрет в git)
+bearer_token_env = "SYSAI_AGENT_TOKEN"
+
+[collectors]
+max_log_lines = 200
+max_output_bytes = 262144
+command_timeout_secs = 10
+# Чувствительные Tier 1 возможности выключены по умолчанию
+allow_screen_capture = false
+# Белый список директорий для чтения текстовых логов
+allowed_log_paths = [
+  "/var/log/syslog",
+  "/var/log/messages",
+]
+
+[remediation]
+# Максимальное время жизни ApprovalToken (секунды)
+max_token_ttl_secs = 300
+max_clock_skew_secs = 30
+# Публичные Ed25519 ключи операторов/брокера (Base64 raw 32 bytes)
+# approver_public_keys = { "operator-main" = "<base64-ed25519-pub>" }
+approver_public_keys = {}
+
+# Белый список служб для service.restart
+allowed_services = [
+  # "nginx",
+  # "Spooler",
+]
+
+# Белый список каталогов для fs.clean_dir
+allowed_clean_dirs = [
+  # "/tmp/sysai-cache",
+]
+max_delete_mb = 512
+min_file_age_secs = 0
+
+# Разрешение сброса локального DNS-кэша
+allow_dns_flush = false
+
+# Разрешение мягкого завершения несистемных процессов по (pid, start_time, exe_path)
+allow_process_terminate = false
+protected_processes = [
+  "systemd",
+  "init",
+  "sshd",
+  "sysai-agent",
+  "csrss.exe",
+  "lsass.exe",
+  "services.exe",
+  "wininit.exe",
+]
+
+[audit]
+log_path = "./sysai-audit.jsonl"
+replay_db_path = "./sysai-nonces.jsonl"

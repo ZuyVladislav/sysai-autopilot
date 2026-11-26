@@ -1,0 +1,11 @@
+[package]
+name = "sysai-collectors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sysai-protocol = { path = "../sysai-protocol" }
+
+[lints]
+workspace = true

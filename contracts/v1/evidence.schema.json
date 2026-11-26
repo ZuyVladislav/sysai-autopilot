@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CollectorKind": {
+      "description": "Зарегистрированные read-only коллекторы протокола v1.",
+      "enum": [
+        "sys.overview",
+        "proc.top",
+        "disk.usage",
+        "net.diagnostics",
+        "service.status",
+        "logs.query",
+        "screen.capture"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "Единица собранных доказательств (`Evidence`), прошедшая локальную очистку секретов.",
+  "properties": {
+    "collected_at": {
+      "type": "string"
+    },
+    "collector": {
+      "$ref": "#/definitions/CollectorKind"
+    },
+    "data": true,
+    "evidence_id": {
+      "type": "string"
+    },
+    "host_id": {
+      "type": "string"
+    },
+    "redacted": {
+      "type": "boolean"
+    },
+    "redaction_count": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "collected_at",
+    "collector",
+    "data",
+    "evidence_id",
+    "host_id",
+    "redacted",
+    "redaction_count",
+    "summary"
+  ],
+  "title": "EvidenceItem",
+  "type": "object"
+}

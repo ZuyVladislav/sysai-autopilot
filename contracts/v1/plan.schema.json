@@ -1,0 +1,186 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ActionSpec": {
+      "description": "Строго типизированная спецификация разрешённого remediation-действия (без произвольного shell).",
+      "oneOf": [
+        {
+          "properties": {
+            "action_id": {
+              "enum": [
+                "service.restart"
+              ],
+              "type": "string"
+            },
+            "service_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action_id",
+            "service_name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "action_id": {
+              "enum": [
+                "fs.clean_dir"
+              ],
+              "type": "string"
+            },
+            "older_than_secs": {
+              "default": 0,
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "target_dir": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action_id",
+            "target_dir"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "action_id": {
+              "enum": [
+                "net.flush_dns"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "action_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "action_id": {
+              "enum": [
+                "proc.terminate"
+              ],
+              "type": "string"
+            },
+            "expected_exe_path": {
+              "type": "string"
+            },
+            "expected_start_time": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "force": {
+              "default": false,
+              "type": "boolean"
+            },
+            "pid": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action_id",
+            "expected_exe_path",
+            "expected_start_time",
+            "pid"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CollectorKind": {
+      "description": "Зарегистрированные read-only коллекторы протокола v1.",
+      "enum": [
+        "sys.overview",
+        "proc.top",
+        "disk.usage",
+        "net.diagnostics",
+        "service.status",
+        "logs.query",
+        "screen.capture"
+      ],
+      "type": "string"
+    },
+    "RiskLevel": {
+      "description": "Уровень риска предлагаемого remediation-плана.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "VerifyCheck": {
+      "description": "Шаг read-only пост-проверки после выполнения remediation-действия.",
+      "properties": {
+        "assertion": {
+          "type": "string"
+        },
+        "collector": {
+          "$ref": "#/definitions/CollectorKind"
+        },
+        "params": {
+          "default": {}
+        }
+      },
+      "required": [
+        "assertion",
+        "collector"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Канонический план ремонта (`RemediationPlan`), предъявляемый оператору на подтверждение.",
+  "properties": {
+    "action": {
+      "$ref": "#/definitions/ActionSpec"
+    },
+    "blast_radius": {
+      "type": "string"
+    },
+    "cited_evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "diagnosis_summary": {
+      "type": "string"
+    },
+    "host_id": {
+      "type": "string"
+    },
+    "plan_id": {
+      "type": "string"
+    },
+    "risk_level": {
+      "$ref": "#/definitions/RiskLevel"
+    },
+    "verify_checks": {
+      "items": {
+        "$ref": "#/definitions/VerifyCheck"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "action",
+    "blast_radius",
+    "cited_evidence_ids",
+    "diagnosis_summary",
+    "host_id",
+    "plan_id",
+    "risk_level",
+    "verify_checks"
+  ],
+  "title": "RemediationPlan",
+  "type": "object"
+}
