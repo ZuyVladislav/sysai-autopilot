@@ -5,7 +5,18 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
+sysai-policy = { path = "../sysai-policy" }
 sysai-protocol = { path = "../sysai-protocol" }
+sysinfo.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

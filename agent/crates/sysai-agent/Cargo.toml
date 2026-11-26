@@ -18,6 +18,9 @@ sysai-redactor = { path = "../sysai-redactor" }
 tokio.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
 tempfile.workspace = true
 
 [lints]

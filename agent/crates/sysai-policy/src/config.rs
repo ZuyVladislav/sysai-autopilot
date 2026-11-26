@@ -152,7 +152,7 @@ impl AgentPolicyConfig {
             path: path.to_path_buf(),
             source,
         })?;
-        let parsed: Self = toml::from_str(&content)?;
+        let parsed: Self = toml::from_str(content.trim_start_matches('\u{feff}'))?;
         Ok(parsed)
     }
 

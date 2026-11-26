@@ -62,7 +62,7 @@ fn cmd_info(policy_path: Option<&PathBuf>, host_id: Option<String>) -> Result<()
     if let Some(id) = host_id {
         policy.host_id = id;
     }
-    let state = AgentState::from_policy(policy, None).map_err(|e| e.to_string())?;
+    let state = AgentState::from_policy(policy, None)?;
     let out = serde_json::to_string_pretty(&state.agent_info()).map_err(|e| e.to_string())?;
     println!("{out}");
     Ok(())
@@ -70,7 +70,7 @@ fn cmd_info(policy_path: Option<&PathBuf>, host_id: Option<String>) -> Result<()
 
 fn cmd_serve_stdio(policy_path: Option<&PathBuf>) -> Result<(), String> {
     let policy = load_policy(policy_path)?;
-    let state = AgentState::from_policy(policy, None).map_err(|e| e.to_string())?;
+    let state = AgentState::from_policy(policy, None)?;
     serve_stdio(&state).map_err(|e| format!("ошибка stdio-сервера: {e}"))
 }
 
@@ -93,7 +93,7 @@ fn cmd_serve_http(policy_path: Option<&PathBuf>, listen: Option<SocketAddr>) -> 
             policy.transport.bearer_token_env
         ));
     }
-    let state = Arc::new(AgentState::from_policy(policy, token).map_err(|e| e.to_string())?);
+    let state = Arc::new(AgentState::from_policy(policy, token)?);
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(serve_http(state, addr))
         .map_err(|e| format!("ошибка HTTP-сервера: {e}"))
