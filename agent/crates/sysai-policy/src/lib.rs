@@ -594,8 +594,7 @@ impl PolicyEngine {
 
         let exe_basename = Path::new(expected_exe_path)
             .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().to_lowercase());
 
         let is_protected = self
             .config

@@ -354,8 +354,7 @@ fn exec_proc_terminate(
 
     let actual_exe = proc_info
         .exe()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|p| p.to_string_lossy().into_owned());
     if normalize_path_cmp(&actual_exe) != normalize_path_cmp(expected_exe_path) {
         return Err(ExecutorError::PreconditionFailed(format!(
             "несовпадение exe_path для PID {pid}: ожидалось '{expected_exe_path}', фактически '{actual_exe}'"

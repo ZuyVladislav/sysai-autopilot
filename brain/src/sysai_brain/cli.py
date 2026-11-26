@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import sys
 from pathlib import Path
 
 import typer
@@ -50,6 +52,9 @@ app.add_typer(eval_app, name="eval")
 @app.callback()
 def main_callback() -> None:
     """Точка входа CLI SysAI v2."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 @app.command("info")
