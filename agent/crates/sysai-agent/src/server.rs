@@ -272,7 +272,7 @@ impl AgentState {
                             "details": outcome.details,
                         }),
                     )
-                    .map_or_default(|e| e.entry_hash);
+                    .map_or_else(|_| String::new(), |e| e.entry_hash);
 
                 let resp = ExecuteResult {
                     executed: true,

@@ -238,7 +238,7 @@ fn collect_proc_top(params: &Value) -> Result<(String, Value), CollectorError> {
                 .join(" ");
             let exe = p
                 .exe()
-                .map_or_default(|path| path.to_string_lossy().into_owned());
+                .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
             json!({
                 "pid": p.pid().as_u32(),
                 "name": p.name().to_string_lossy(),
