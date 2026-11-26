@@ -1,0 +1,32 @@
+id: service-failure-recovery
+version: "1.0"
+title: "Диагностика и восстановление упавшей службы"
+os_targets: [linux, windows]
+symptoms:
+  - "service down"
+  - "service failed"
+  - "служба остановлена"
+  - "упал сервис"
+  - "crashloop"
+  - "spooler"
+  - "nginx"
+read_only_steps:
+  - id: check_overview
+    collector: sys.overview
+    params: {}
+  - id: check_logs
+    collector: logs.query
+    params:
+      severity: [error, critical, fail]
+      limit: 30
+diagnosis_hints:
+  - "Собери статус целевой службы через service.status и последние ошибки в логах."
+  - "Если в логах аппаратная ошибка диска или служба вне allowlist — используй escalate_manual."
+allowed_remediations:
+  - action_id: service.restart
+    when: "Служба находится в состоянии inactive/failed, причина обратима и служба входит в allowed_services."
+    verify_steps:
+      - collector: service.status
+        params: {}
+        assertion: "active_state == active"
+    rollback_note: "Кратковременное прерывание активных соединений службы на время перезапуска."

@@ -1,0 +1,38 @@
+id: runaway-process-triage
+version: "1.0"
+title: "Выявление и безопасное завершение процесса-пожирателя ресурсов"
+os_targets: [linux, windows]
+symptoms:
+  - "high cpu"
+  - "100% cpu"
+  - "memory leak"
+  - "утечка памяти"
+  - "runaway process"
+  - "завис процесс"
+read_only_steps:
+  - id: overview
+    collector: sys.overview
+    params: {}
+  - id: top_cpu
+    collector: proc.top
+    params:
+      limit: 15
+      sort_by: cpu
+  - id: top_mem
+    collector: proc.top
+    params:
+      limit: 15
+      sort_by: memory
+diagnosis_hints:
+  - "Всегда фиксируй тройку (pid, start_time, exe_path) для защиты от PID reuse."
+  - "Никогда не предлагай завершать системные и защищённые процессы."
+allowed_remediations:
+  - action_id: proc.terminate
+    when: "Подтверждён конкретный несистемный процесс-пожиратель CPU/RAM с известными pid, start_time и exe_path."
+    verify_steps:
+      - collector: proc.top
+        params:
+          limit: 10
+          sort_by: cpu
+        assertion: "target_pid_absent"
+    rollback_note: "Завершённый воркер может потерять несохранённые данные в памяти."
