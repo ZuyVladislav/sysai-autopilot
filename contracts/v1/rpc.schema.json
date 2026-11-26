@@ -1,0 +1,604 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AgentInfo": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "CollectorKind": {
+          "description": "Зарегистрированные read-only коллекторы протокола v1.",
+          "enum": [
+            "sys.overview",
+            "proc.top",
+            "disk.usage",
+            "net.diagnostics",
+            "service.status",
+            "logs.query",
+            "screen.capture"
+          ],
+          "type": "string"
+        },
+        "PolicyMode": {
+          "description": "Глобальный режим политики на стороне `sysai-agent`.",
+          "enum": [
+            "read_only",
+            "gated_remediation"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "Метаданные узла и возможностей `sysai-agent`.",
+      "properties": {
+        "agent_version": {
+          "type": "string"
+        },
+        "allowed_actions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "enabled_collectors": {
+          "items": {
+            "$ref": "#/definitions/CollectorKind"
+          },
+          "type": "array"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "policy_mode": {
+          "$ref": "#/definitions/PolicyMode"
+        },
+        "protocol_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_version",
+        "allowed_actions",
+        "arch",
+        "enabled_collectors",
+        "host_id",
+        "os",
+        "policy_mode",
+        "protocol_version"
+      ],
+      "title": "AgentInfo",
+      "type": "object"
+    },
+    "CollectRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "CollectorKind": {
+          "description": "Зарегистрированные read-only коллекторы протокола v1.",
+          "enum": [
+            "sys.overview",
+            "proc.top",
+            "disk.usage",
+            "net.diagnostics",
+            "service.status",
+            "logs.query",
+            "screen.capture"
+          ],
+          "type": "string"
+        }
+      },
+      "description": "Запрос на запуск одного read-only коллектора.",
+      "properties": {
+        "collector": {
+          "$ref": "#/definitions/CollectorKind"
+        },
+        "params": {
+          "default": {}
+        }
+      },
+      "required": [
+        "collector"
+      ],
+      "title": "CollectRequest",
+      "type": "object"
+    },
+    "DryRunRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "ActionSpec": {
+          "description": "Строго типизированная спецификация разрешённого remediation-действия (без произвольного shell).",
+          "oneOf": [
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "service.restart"
+                  ],
+                  "type": "string"
+                },
+                "service_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id",
+                "service_name"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "fs.clean_dir"
+                  ],
+                  "type": "string"
+                },
+                "older_than_secs": {
+                  "default": 0,
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "target_dir": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id",
+                "target_dir"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "net.flush_dns"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "proc.terminate"
+                  ],
+                  "type": "string"
+                },
+                "expected_exe_path": {
+                  "type": "string"
+                },
+                "expected_start_time": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "force": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "pid": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "action_id",
+                "expected_exe_path",
+                "expected_start_time",
+                "pid"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "description": "Запрос на dry-run предпроверку действия без изменения состояния ОС.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ActionSpec"
+        },
+        "host_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "host_id"
+      ],
+      "title": "DryRunRequest",
+      "type": "object"
+    },
+    "DryRunResult": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Результат dry-run предпроверки политики.",
+      "properties": {
+        "allowed_by_policy": {
+          "type": "boolean"
+        },
+        "preview": true,
+        "reason": {
+          "type": "string"
+        },
+        "requires_approval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed_by_policy",
+        "preview",
+        "reason",
+        "requires_approval"
+      ],
+      "title": "DryRunResult",
+      "type": "object"
+    },
+    "ExecuteRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "ActionSpec": {
+          "description": "Строго типизированная спецификация разрешённого remediation-действия (без произвольного shell).",
+          "oneOf": [
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "service.restart"
+                  ],
+                  "type": "string"
+                },
+                "service_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id",
+                "service_name"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "fs.clean_dir"
+                  ],
+                  "type": "string"
+                },
+                "older_than_secs": {
+                  "default": 0,
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "target_dir": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id",
+                "target_dir"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "net.flush_dns"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action_id"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "action_id": {
+                  "enum": [
+                    "proc.terminate"
+                  ],
+                  "type": "string"
+                },
+                "expected_exe_path": {
+                  "type": "string"
+                },
+                "expected_start_time": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "force": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "pid": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "action_id",
+                "expected_exe_path",
+                "expected_start_time",
+                "pid"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ApprovalToken": {
+          "description": "Криптографически подписанный токен подтверждения человека (HITL).",
+          "properties": {
+            "key_id": {
+              "type": "string"
+            },
+            "payload": {
+              "$ref": "#/definitions/ApprovalTokenPayload"
+            },
+            "signature_b64": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key_id",
+            "payload",
+            "signature_b64"
+          ],
+          "type": "object"
+        },
+        "ApprovalTokenPayload": {
+          "description": "Подписываемая полезная нагрузка одноразового токена подтверждения (`ApprovalToken`).",
+          "properties": {
+            "action_id": {
+              "type": "string"
+            },
+            "approver_id": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "host_id": {
+              "type": "string"
+            },
+            "issued_at": {
+              "type": "string"
+            },
+            "plan_hash": {
+              "type": "string"
+            },
+            "token_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action_id",
+            "approver_id",
+            "expires_at",
+            "host_id",
+            "issued_at",
+            "plan_hash",
+            "token_id"
+          ],
+          "type": "object"
+        },
+        "CollectorKind": {
+          "description": "Зарегистрированные read-only коллекторы протокола v1.",
+          "enum": [
+            "sys.overview",
+            "proc.top",
+            "disk.usage",
+            "net.diagnostics",
+            "service.status",
+            "logs.query",
+            "screen.capture"
+          ],
+          "type": "string"
+        },
+        "RemediationPlan": {
+          "description": "Канонический план ремонта (`RemediationPlan`), предъявляемый оператору на подтверждение.",
+          "properties": {
+            "action": {
+              "$ref": "#/definitions/ActionSpec"
+            },
+            "blast_radius": {
+              "type": "string"
+            },
+            "cited_evidence_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "diagnosis_summary": {
+              "type": "string"
+            },
+            "host_id": {
+              "type": "string"
+            },
+            "plan_id": {
+              "type": "string"
+            },
+            "risk_level": {
+              "$ref": "#/definitions/RiskLevel"
+            },
+            "verify_checks": {
+              "items": {
+                "$ref": "#/definitions/VerifyCheck"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "action",
+            "blast_radius",
+            "cited_evidence_ids",
+            "diagnosis_summary",
+            "host_id",
+            "plan_id",
+            "risk_level",
+            "verify_checks"
+          ],
+          "type": "object"
+        },
+        "RiskLevel": {
+          "description": "Уровень риска предлагаемого remediation-плана.",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "type": "string"
+        },
+        "VerifyCheck": {
+          "description": "Шаг read-only пост-проверки после выполнения remediation-действия.",
+          "properties": {
+            "assertion": {
+              "type": "string"
+            },
+            "collector": {
+              "$ref": "#/definitions/CollectorKind"
+            },
+            "params": {
+              "default": {}
+            }
+          },
+          "required": [
+            "assertion",
+            "collector"
+          ],
+          "type": "object"
+        }
+      },
+      "description": "Запрос на выполнение подтверждённого плана ремонта.",
+      "properties": {
+        "approval_token": {
+          "$ref": "#/definitions/ApprovalToken"
+        },
+        "plan": {
+          "$ref": "#/definitions/RemediationPlan"
+        }
+      },
+      "required": [
+        "approval_token",
+        "plan"
+      ],
+      "title": "ExecuteRequest",
+      "type": "object"
+    },
+    "ExecuteResult": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Результат выполнения remediation-действия в `sysai-agent`.",
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "audit_entry_hash": {
+          "type": "string"
+        },
+        "details": true,
+        "executed": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action_id",
+        "audit_entry_hash",
+        "details",
+        "executed",
+        "summary"
+      ],
+      "title": "ExecuteResult",
+      "type": "object"
+    },
+    "RpcRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Стандартный запрос JSON-RPC 2.0.",
+      "properties": {
+        "id": true,
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "default": {}
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "title": "RpcRequest",
+      "type": "object"
+    },
+    "RpcResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "RpcError": {
+          "description": "Стандартный объект ошибки JSON-RPC 2.0.",
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "data": true,
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "description": "Стандартный ответ JSON-RPC 2.0.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RpcError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": true,
+        "jsonrpc": {
+          "type": "string"
+        },
+        "result": true
+      },
+      "required": [
+        "id",
+        "jsonrpc"
+      ],
+      "title": "RpcResponse",
+      "type": "object"
+    }
+  },
+  "title": "SysAI Protocol v1 RPC Bundle"
+}

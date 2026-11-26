@@ -1,0 +1,43 @@
+id: network-dns-degradation
+version: "1.0"
+title: "Сетевая диагностика и сброс DNS-кэша"
+os_targets: [linux, windows]
+symptoms:
+  - "dns"
+  - "не открываются сайты"
+  - "could not resolve"
+  - "network unreachable"
+  - "порт занят"
+  - "port conflict"
+read_only_steps:
+  - id: net_diag
+    collector: net.diagnostics
+    params:
+      resolve_hosts: [localhost]
+      include_listening_ports: true
+  - id: top_procs
+    collector: proc.top
+    params:
+      limit: 15
+      sort_by: cpu
+diagnosis_hints:
+  - "Проверь DNS-резолвинг, ошибки на сетевых интерфейсах и список слушающих портов."
+  - "Если порт занят посторонним зависшим процессом — рассмотри proc.terminate; если проблема в устаревшем DNS-кэше — net.flush_dns."
+allowed_remediations:
+  - action_id: net.flush_dns
+    when: "Проблема связана с устаревшим или повреждённым локальным DNS-кэшем."
+    verify_steps:
+      - collector: net.diagnostics
+        params:
+          resolve_hosts: [localhost]
+          include_listening_ports: false
+        assertion: "dns_resolved"
+    rollback_note: "Сброс DNS-кэша безопасен и кратковременно увеличивает число DNS-запросов."
+  - action_id: proc.terminate
+    when: "Несистемный процесс-конфликт удерживает целевой порт."
+    verify_steps:
+      - collector: net.diagnostics
+        params:
+          include_listening_ports: true
+        assertion: "port_released"
+    rollback_note: "Завершаемый процесс потребуется запустить вручную, если он нужен."

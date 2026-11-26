@@ -1,0 +1,111 @@
+# Архитектура SysAI v2 (`ARCHITECTURE.md`)
+
+## 1. Обзор и границы доверия
+
+SysAI v2 разделён на два независимых контура с формальной границей доверия между ними:
+
+1. **Execution & Telemetry Plane — `sysai-agent` (Rust):**
+   - Запускается на конечном узле (Linux-сервер или Windows/Linux рабочая станция) как один нативный бинарник.
+   - Исполняет все проверки безопасности локально: LLM и `sysai-brain` рассматриваются как **недоверенные инициаторы**, не имеющие права обходить `policy.toml` или запускать произвольные команды.
+   - Отвечает за: read-only сбор системных фактов, локальное маскирование секретов (`sysai-redactor`), криптографическую проверку `ApprovalToken` (`sysai-policy`), безопасное выполнение типизированных действий (`sysai-executors`) и запись в tamper-evident журнал (`sysai-audit`).
+2. **Control & Reasoning Plane — `sysai-brain` (Python):**
+   - Запускается централизованно (или локально на машине инженера).
+   - Отвечает за: цикл расследования `Read-Only First`, сопоставление с YAML Runbooks, маршрутизацию запросов к LLM и Vision/OCR, хранение инцидентов и доказательств (SQLite WAL), подпись подтверждённых человеком планов (`ApprovalBroker`), а также интерфейсы CLI, Telegram и MCP-сервер.
+
+```mermaid
+flowchart TB
+    subgraph Interfaces["Интерфейсы"]
+        CLI["CLI (sysai)"]
+        TG["Telegram HITL Bot"]
+        MCP["MCP Clients (IDE / Agents)"]
+    end
+
+    subgraph Brain["sysai-brain (Python)"]
+        Orch["Investigation Orchestrator (Read-Only First FSM)"]
+        RB["Runbook Engine (YAML)"]
+        LLM["LLM Router (OpenAI-compat / DeepSeek / Gemini / ReplayMock)"]
+        Vision["Vision & OCR (Read-Only Evidence)"]
+        Broker["Approval Broker (Canonical Plan + Ed25519)"]
+        MCPServer["FastMCP Server"]
+        DB["SQLite Store (WAL)"]
+    end
+
+    subgraph Contract["JSON-RPC v1 (HTTP/Bearer или stdio)"]
+        Schema["contracts/v1/*.schema.json"]
+    end
+
+    subgraph Agent["sysai-agent (Rust)"]
+        Collectors["Read-Only Collectors (OS, Proc, Disk, Net, Services, Logs, opt. Screen)"]
+        Redactor["Local Secret & PII Redactor"]
+        Policy["Hard Policy-Gate (policy.toml + Allowlist + Ed25519 + Nonce + TTL)"]
+        Executors["Typed Safe Executors (без shell)"]
+        Audit["Tamper-Evident Audit Log (JSONL SHA-256 chain)"]
+    end
+
+    CLI --> Orch
+    TG --> Orch
+    CLI --> Broker
+    TG --> Broker
+    MCP --> MCPServer
+    MCPServer --> Orch
+
+    Orch --> RB
+    Orch --> LLM
+    Orch --> Vision
+    Orch --> DB
+    Orch --> Schema
+    Broker --> Schema
+
+    Schema --> Collectors
+    Collectors --> Redactor
+    Redactor --> Schema
+
+    Schema --> Policy
+    Policy --> Executors
+    Policy --> Audit
+    Executors --> Audit
+```
+
+## 2. Жизненный цикл инцидента (`Read-Only First` FSM)
+
+Каждый инцидент проходит строго последовательные состояния:
+
+1. **`INTAKE`** — приём описания симптома, целевого `host_id` и при необходимости стартового runbook.
+2. **`COLLECT_RO`** — сбор только read-only доказательств (Tier 0, либо Tier 1 при явном разрешении). Каждый факт получает уникальный `evidence_id`.
+3. **`DIAGNOSE`** — анализ доказательств и выдача структурированного `Diagnosis`:
+   - `root_cause` — формулировка первопричины,
+   - `confidence` — оценка уверенности `0.0..1.0`,
+   - `cited_evidence_ids` — обязательные ссылки на реальные `evidence_id` из текущего инцидента,
+   - `decision` — `no_action_needed` | `escalate_manual` | `propose_remediation`.
+4. **`PROPOSE_PLAN`** — формирование канонического `RemediationPlan` с типизированным `ActionParams`, оценкой риска (`risk_level`), описанием зоны влияния (`blast_radius`) и шагами пост-проверки (`verify_checks`). Вычисляется `plan_hash = SHA-256(canonical_json(plan))`.
+5. **`AWAIT_APPROVAL`** — план предъявляется человеку в CLI или Telegram. Автоматического утверждения по таймауту не существует; по истечении TTL план переходит в `EXPIRED`.
+6. **`EXECUTE_GATED`** — после явного подтверждения человека `ApprovalBroker` выпускает одноразовый подписанный Ed25519 `ApprovalToken`, и `sysai-agent` выполняет действие только после прохождения всех проверок `Policy-Gate`.
+7. **`VERIFY`** — повторный сбор read-only фактов из `verify_checks`, фиксация результата (`RESOLVED` или `VERIFICATION_FAILED`).
+
+## 3. Модули Cargo Workspace (`agent/`)
+
+| Крейт | Ответственность | Ограничение `unsafe` |
+|---|---|---|
+| `sysai-protocol` | Типы JSON-RPC v1, `Evidence`, `RemediationPlan`, `ApprovalToken`, канонический JSON и `plan_hash`, генерация JSON Schema (`schemars`) | `forbid` |
+| `sysai-policy` | Парсинг `policy.toml`, проверка allowlist/параметров, проверка подписи Ed25519, TTL, anti-replay реестр `token_id` | `forbid` |
+| `sysai-redactor` | Детерминированное маскирование секретов, токенов, приватных ключей и паролей до выхода данных за пределы узла | `forbid` |
+| `sysai-audit` | Append-only JSONL журнал с SHA-256 hash-chain и верификацией целостности | `forbid` |
+| `sysai-collectors` | Кроссплатформенные read-only коллекторы (`sys.overview`, `proc.top`, `disk.usage`, `net.diagnostics`, `service.status`, `logs.query`, opt-in `screen.capture`) | По умолчанию `forbid` (минимум FFI при необходимости Win32/POSIX) |
+| `sysai-executors` | 4 типизированных безопасных действия (`service.restart`, `fs.clean_dir`, `net.flush_dns`, `proc.terminate`) без shell-интерполяции | Минимум системных вызовов |
+| `sysai-agent` | Итоговый бинарник: CLI, `stdio` JSON-RPC сервер, `http` (`axum`) сервер с Bearer-авторизацией, `audit verify` | `forbid` |
+
+## 4. Модули Python-пакета (`brain/src/sysai_brain/`)
+
+- `protocol/` — Pydantic v2 модели, полностью синхронизированные с `contracts/v1/`, + `AgentClient` (`stdio` / `http`).
+- `orchestrator/` — конечный автомат `InvestigationEngine`, валидатор доказательности (`evidence_grounding`), бюджет шагов.
+- `runbooks/` — загрузчик и валидатор YAML runbooks (`runbooks/*.yaml`).
+- `llm/` — абстрактный `LLMProvider` (`OpenAICompatibleProvider`, `GeminiProvider`, `ReplayMockProvider`).
+- `vision/` — read-only модуль разбора скриншотов (VLM + опциональный локальный OCR-режим).
+- `approval/` — вычисление канонического `plan_hash`, управление жизненным циклом подтверждений и подпись Ed25519 `ApprovalToken`.
+- `mcp_server/` — `FastMCP` сервер с read-only инструментами диагностики и gated-выполнением подтверждённых планов.
+- `storage/` — SQLite (WAL) хранилище инцидентов, доказательств и планов.
+- `interfaces/cli/` и `interfaces/telegram/` — пользовательские интерфейсы оператора.
+
+## 5. Единый источник контрактов (Schema-First)
+
+Структуры в `agent/crates/sysai-protocol` генерируют JSON Schema в `contracts/v1/`. Тесты в `brain/tests/` валидируют Pydantic-модели против тех же схем и сверяют кросс-языковые тестовые векторы `canonical_json` и `plan_hash` (SHA-256). Любое расхождение между Rust и Python ломает CI до слияния PR.

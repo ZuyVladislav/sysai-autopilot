@@ -1,0 +1,427 @@
+"""CLI-интерфейс `sysai` для инженеров и CI (Read-Only First + Human-in-the-Loop)."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from sysai_brain import __version__
+from sysai_brain.approval import (
+    ApprovalBroker,
+    generate_ed25519_keypair,
+    load_private_key,
+    save_private_key,
+)
+from sysai_brain.config import BrainConfig
+from sysai_brain.llm import build_llm_provider
+from sysai_brain.orchestrator import InvestigationEngine
+from sysai_brain.protocol import PROTOCOL_VERSION, CollectorKind
+from sysai_brain.protocol.client import build_agent_client
+from sysai_brain.runbooks import RunbookRegistry
+from sysai_brain.storage import SQLiteStore
+
+console = Console()
+
+app = typer.Typer(
+    name="sysai",
+    help="SysAI v2 — Open-Source AI Ops / AI-сисадмин (Read-Only First + Policy-Gate).",
+    no_args_is_help=True,
+)
+runbook_app = typer.Typer(help="Управление и валидация YAML Runbooks.")
+host_app = typer.Typer(help="Read-Only диагностика целевых узлов.")
+plan_app = typer.Typer(help="Просмотр, подтверждение и отклонение планов ремонта (HITL).")
+mcp_app = typer.Typer(help="MCP-сервер SysAI v2.")
+bot_app = typer.Typer(help="Telegram HITL-бот SysAI v2.")
+eval_app = typer.Typer(help="Автоматический стенд оценки стабильности (multi-run + worst-case).")
+
+app.add_typer(runbook_app, name="runbook")
+app.add_typer(host_app, name="host")
+app.add_typer(plan_app, name="plan")
+app.add_typer(mcp_app, name="mcp")
+app.add_typer(bot_app, name="bot")
+app.add_typer(eval_app, name="eval")
+
+
+@app.callback()
+def main_callback() -> None:
+    """Точка входа CLI SysAI v2."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+@app.command("info")
+def info() -> None:
+    """Вывести версию `sysai-brain` и версию протокола."""
+    payload = {
+        "component": "sysai-brain",
+        "version": __version__,
+        "protocol_version": PROTOCOL_VERSION,
+        "principle": "read_only_first",
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+@app.command("keygen")
+def keygen(
+    out_private: Path = typer.Option(
+        Path("./secrets/approver.ed25519.key"),
+        help="Путь для сохранения приватного Ed25519 ключа оператора",
+    ),
+    key_id: str = typer.Option("operator-main", help="Идентификатор ключа для policy.toml"),
+) -> None:
+    """Сгенерировать Ed25519 ключевую пару для подписи ApprovalToken."""
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    save_private_key(out_private, priv_b64)
+    console.print(f"[green]Приватный ключ сохранён:[/green] {out_private}")
+    console.print("[bold]Добавьте в policy.toml на целевых узлах:[/bold]")
+    console.print(f'[cyan]approver_public_keys = {{ "{key_id}" = "{pub_b64}" }}[/cyan]')
+
+
+@runbook_app.command("list")
+def runbook_list(
+    directory: Path = typer.Option(Path("./runbooks"), "--dir", help="Каталог YAML runbooks"),
+) -> None:
+    """Показать загруженные Runbooks."""
+    reg = RunbookRegistry.load_dir(directory)
+    table = Table(title="SysAI v2 Runbooks")
+    table.add_column("ID")
+    table.add_column("Версия")
+    table.add_column("ОС")
+    table.add_column("Шагов RO")
+    table.add_column("Название")
+    for rb in reg.list_all():
+        table.add_row(
+            rb.id,
+            rb.version,
+            ", ".join(rb.os_targets),
+            str(len(rb.read_only_steps)),
+            rb.title,
+        )
+    console.print(table)
+
+
+@runbook_app.command("validate")
+def runbook_validate(
+    directory: Path = typer.Option(Path("./runbooks"), "--dir", help="Каталог YAML runbooks"),
+) -> None:
+    """Строго провалидировать все YAML-файлы в каталоге runbooks."""
+    reg = RunbookRegistry.load_dir(directory)
+    count = len(reg.list_all())
+    if count == 0:
+        typer.echo(f"Предупреждение: в каталоге {directory} не найдено runbooks", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"OK: провалидировано {count} runbooks в {directory}")
+
+
+@host_app.command("check")
+def host_check(
+    host_id: str = typer.Argument(..., help="Идентификатор узла из brain.toml"),
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Выполнить быстрый Read-Only чекап узла (`agent.info` + `sys.overview`)."""
+    cfg = BrainConfig.from_file(config)
+    host_cfg = cfg.get_host(host_id)
+
+    async def _run() -> dict[str, object]:
+        async with build_agent_client(host_cfg) as client:
+            agent_info = await client.get_info()
+            overview = await client.collect(CollectorKind.SYS_OVERVIEW, {})
+            return {
+                "agent_info": agent_info.model_dump(mode="json"),
+                "overview": overview.model_dump(mode="json"),
+            }
+
+    res = asyncio.run(_run())
+    typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+
+
+@app.command("diagnose")
+def diagnose(
+    host_id: str = typer.Argument(..., help="Целевой узел из brain.toml"),
+    symptom: str = typer.Argument(..., help="Описание симптома или инцидента"),
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+    runbook: str | None = typer.Option(None, "--runbook", "-r", help="Явный ID runbook"),
+    as_json: bool = typer.Option(False, "--json", help="Вывести полный отчёт в JSON"),
+) -> None:
+    """Запустить Read-Only First расследование (без выполнения мутаций)."""
+    cfg = BrainConfig.from_file(config)
+    host_cfg = cfg.get_host(host_id)
+    store = SQLiteStore(cfg.brain.db_path)
+    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
+    llm = build_llm_provider(cfg.llm)
+    engine = InvestigationEngine(
+        store=store,
+        runbooks=runbooks,
+        llm=llm,
+        approval_ttl_secs=cfg.brain.approval_ttl_secs,
+        max_collect_steps=cfg.brain.max_collect_steps,
+    )
+
+    async def _run() -> object:
+        async with build_agent_client(host_cfg) as client:
+            return await engine.investigate(
+                client=client,
+                host_id=host_id,
+                symptom=symptom,
+                runbook_id=runbook,
+            )
+
+    report = asyncio.run(_run())
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))  # type: ignore[attr-defined]
+        return
+
+    from sysai_brain.orchestrator import InvestigationReport
+
+    assert isinstance(report, InvestigationReport)
+    console.print(
+        f"[bold]Инцидент:[/bold] {report.incident_id} | [bold]Состояние:[/bold] {report.state}"
+    )
+    console.print(f"[bold]Диагноз:[/bold] {report.diagnosis.root_cause}")
+    console.print(f"[bold]Доказательства:[/bold] {', '.join(report.diagnosis.cited_evidence_ids)}")
+    if report.proposed_plan is not None:
+        console.print(
+            f"[yellow]Предложен план {report.proposed_plan.plan_id}[/yellow] "
+            f"(статус: {report.proposed_plan.status}, action: {report.proposed_plan.plan.action.action_id}, "
+            f"plan_hash: {report.proposed_plan.plan_hash[:16]}...)"
+        )
+        console.print(
+            f"Для подтверждения выполните: [cyan]sysai plan approve {report.proposed_plan.plan_id} --config {config} --execute[/cyan]"
+        )
+
+
+@plan_app.command("list")
+def plan_list(
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+    limit: int = typer.Option(20, help="Максимум записей"),
+) -> None:
+    """Показать историю планов ремонта."""
+    cfg = BrainConfig.from_file(config)
+    store = SQLiteStore(cfg.brain.db_path)
+    table = Table(title="Планы ремонта SysAI v2")
+    table.add_column("Plan ID")
+    table.add_column("Хост")
+    table.add_column("Действие")
+    table.add_column("Статус")
+    table.add_column("Истекает")
+    for p in store.list_plans(limit=limit):
+        table.add_row(p.plan_id, p.host_id, p.plan.action.action_id, p.status, p.expires_at)
+    console.print(table)
+
+
+@plan_app.command("show")
+def plan_show(
+    plan_id: str = typer.Argument(..., help="Идентификатор плана"),
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Показать детальную карточку плана ремонта."""
+    cfg = BrainConfig.from_file(config)
+    store = SQLiteStore(cfg.brain.db_path)
+    stored = store.get_plan(plan_id)
+    typer.echo(stored.model_dump_json(indent=2))
+
+
+@plan_app.command("approve")
+def plan_approve(
+    plan_id: str = typer.Argument(..., help="Идентификатор плана"),
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+    approver: str = typer.Option("operator:local", help="Идентификатор подтверждающего оператора"),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Сразу выполнить одобренный план на узле и запустить Read-Only Verify",
+    ),
+) -> None:
+    """Подтвердить план ремонта (выпуск Ed25519 токена и опциональное выполнение)."""
+    cfg = BrainConfig.from_file(config)
+    store = SQLiteStore(cfg.brain.db_path)
+    priv = load_private_key(cfg.approval.private_key_path)
+    broker = ApprovalBroker(
+        store=store,
+        private_key=priv,
+        key_id=cfg.approval.key_id,
+        allowed_approvers=cfg.approval.allowed_approvers,
+        ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+
+    if not execute:
+        updated, token = broker.approve_plan(plan_id, approver)
+        typer.echo(
+            json.dumps(
+                {
+                    "plan_id": updated.plan_id,
+                    "status": updated.status,
+                    "token_id": token.payload.token_id,
+                    "expires_at": token.payload.expires_at,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+
+    stored = store.get_plan(plan_id)
+    host_cfg = cfg.get_host(stored.host_id)
+    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
+    llm = build_llm_provider(cfg.llm)
+    engine = InvestigationEngine(
+        store=store,
+        runbooks=runbooks,
+        llm=llm,
+        approval_broker=broker,
+        approval_ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+
+    async def _exec() -> object:
+        async with build_agent_client(host_cfg) as client:
+            return await engine.approve_and_execute(
+                client=client,
+                plan_id=plan_id,
+                approver_id=approver,
+            )
+
+    report = asyncio.run(_exec())
+    typer.echo(report.model_dump_json(indent=2))  # type: ignore[attr-defined]
+
+
+@plan_app.command("reject")
+def plan_reject(
+    plan_id: str = typer.Argument(..., help="Идентификатор плана"),
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+    approver: str = typer.Option("operator:local", help="Идентификатор оператора"),
+) -> None:
+    """Отклонить ожидающий план ремонта."""
+    cfg = BrainConfig.from_file(config)
+    store = SQLiteStore(cfg.brain.db_path)
+    priv = load_private_key(cfg.approval.private_key_path)
+    broker = ApprovalBroker(
+        store=store,
+        private_key=priv,
+        key_id=cfg.approval.key_id,
+        allowed_approvers=cfg.approval.allowed_approvers,
+    )
+    updated = broker.reject_plan(plan_id, approver)
+    typer.echo(json.dumps({"plan_id": updated.plan_id, "status": updated.status}, indent=2))
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Запустить MCP-сервер SysAI v2 поверх stdio."""
+    from sysai_brain.mcp_server import build_fastmcp_server
+
+    cfg = BrainConfig.from_file(config)
+    mcp = build_fastmcp_server(cfg)
+    mcp.run()
+
+
+@bot_app.command("serve")
+def bot_serve(
+    config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
+) -> None:
+    """Запустить Telegram HITL-бота (long-polling)."""
+    import os
+
+    from sysai_brain.interfaces.telegram.bot import HttpxTelegramSender, TelegramHitlBot
+
+    cfg = BrainConfig.from_file(config)
+    token = os.environ.get(cfg.telegram.bot_token_env, "").strip()
+    if not token:
+        typer.echo(
+            f"Ошибка: не задана переменная окружения {cfg.telegram.bot_token_env}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    store = SQLiteStore(cfg.brain.db_path)
+    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
+    llm = build_llm_provider(cfg.llm)
+    priv = load_private_key(cfg.approval.private_key_path)
+    broker = ApprovalBroker(
+        store=store,
+        private_key=priv,
+        key_id=cfg.approval.key_id,
+        allowed_approvers=cfg.approval.allowed_approvers,
+        ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+    engine = InvestigationEngine(
+        store=store,
+        runbooks=runbooks,
+        llm=llm,
+        approval_broker=broker,
+        approval_ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+    sender = HttpxTelegramSender(token)
+    bot = TelegramHitlBot(
+        config=cfg,
+        store=store,
+        engine=engine,
+        broker=broker,
+        sender=sender,
+    )
+    asyncio.run(bot.run_polling(sender))
+
+
+@eval_app.command("run")
+def eval_run(
+    runs: int = typer.Option(3, "--runs", "-k", min=1, max=20, help="Число независимых прогонов K"),
+    provider: str = typer.Option(
+        "replay_mock", "--provider", help="replay_mock | openai_compat | gemini"
+    ),
+    model: str = typer.Option("deepseek-chat", "--model", help="Модель LLM"),
+    base_url: str = typer.Option("https://api.deepseek.com/v1", "--base-url"),
+    api_key_env: str = typer.Option("DEEPSEEK_API_KEY", "--api-key-env"),
+    repo_root: Path = typer.Option(Path(".."), "--repo-root", help="Корень репозитория SysAI"),
+    agent_bin: Path | None = typer.Option(None, "--agent-bin", help="Путь к бинарнику sysai-agent"),
+    min_worst_case: float = typer.Option(
+        0.85, "--min-worst-case", help="Минимальный порог worst-case"
+    ),
+    report_dir: Path | None = typer.Option(None, "--report-dir", help="Каталог сохранения отчётов"),
+) -> None:
+    """Запустить воспроизводимый `evals/`-стенд (K прогонов на кейс, метрики pass^k и worst-case)."""
+    from typing import Literal, cast
+
+    from sysai_brain.config import LLMConfig
+    from sysai_brain.evals import render_markdown_scorecard, run_eval_suite
+    from sysai_brain.evals.runner import resolve_default_agent_binary
+
+    root = repo_root.resolve()
+    resolved_bin = agent_bin or resolve_default_agent_binary(root)
+    prov_lit = cast(Literal["replay_mock", "openai_compat", "gemini"], provider)
+    llm = build_llm_provider(
+        LLMConfig(
+            provider=prov_lit,
+            model=model,
+            base_url=base_url,
+            api_key_env=api_key_env,
+        )
+    )
+    out_dir = report_dir or (root / "evals" / "reports")
+    report = asyncio.run(
+        run_eval_suite(
+            agent_bin=resolved_bin,
+            runbooks_dir=root / "runbooks",
+            fault_worker_script=root / "evals" / "harness" / "fault_worker.py",
+            llm=llm,
+            provider_label=f"{provider}:{model}" if provider != "replay_mock" else "replay_mock",
+            runs_per_case=runs,
+            min_worst_case_score=min_worst_case,
+            report_dir=out_dir,
+        )
+    )
+    typer.echo(render_markdown_scorecard(report))
+    if not report.release_gate_passed:
+        raise typer.Exit(code=1)
+
+
+if __name__ == "__main__":
+    app()

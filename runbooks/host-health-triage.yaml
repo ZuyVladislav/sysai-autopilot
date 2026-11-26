@@ -1,0 +1,27 @@
+id: host-health-triage
+version: "1.0"
+title: "Общий read-only аудит здоровья хоста"
+os_targets: [linux, windows]
+symptoms:
+  - "health check"
+  - "аудит хоста"
+  - "тормозит"
+  - "slow host"
+  - "высокая нагрузка"
+read_only_steps:
+  - id: overview
+    collector: sys.overview
+    params: {}
+  - id: top_procs
+    collector: proc.top
+    params:
+      limit: 10
+      sort_by: cpu
+  - id: disks
+    collector: disk.usage
+    params:
+      include_top_files: false
+diagnosis_hints:
+  - "Сравни CPU%, RAM used% и заполнение разделов диска с порогами >85%."
+  - "Если критичных проблем нет, верни decision=no_action_needed."
+allowed_remediations: []

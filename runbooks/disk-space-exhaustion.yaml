@@ -1,0 +1,32 @@
+id: disk-space-exhaustion
+version: "1.0"
+title: "Диагностика и безопасная очистка переполненного диска"
+os_targets: [linux, windows]
+symptoms:
+  - "no space left on device"
+  - "disk full"
+  - "переполнен диск"
+  - "закончилось место"
+  - "очистка диска"
+read_only_steps:
+  - id: check_disks
+    collector: disk.usage
+    params:
+      include_top_files: true
+      top_n: 15
+  - id: check_overview
+    collector: sys.overview
+    params: {}
+diagnosis_hints:
+  - "Определи конкретный каталог с крупными временными/лог-файлами из top_files."
+  - "Предлагай fs.clean_dir только для каталога из allowlist агента; не удаляй данные пользователей."
+allowed_remediations:
+  - action_id: fs.clean_dir
+    when: "Переполнение вызвано временными или разросшимися файлами в разрешённом temp/cache каталоге."
+    verify_steps:
+      - collector: disk.usage
+        params:
+          include_top_files: true
+          top_n: 5
+        assertion: "top_files_reduced_or_free_increased"
+    rollback_note: "Удаление временных файлов необратимо; перед подтверждением проверь dry-run превью."

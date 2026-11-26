@@ -1,0 +1,68 @@
+name: Live LLM Evals (Multi-Run Stability)
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "LLM provider (openai_compat | gemini)"
+        required: true
+        default: "openai_compat"
+      model:
+        description: "Model name"
+        required: true
+        default: "deepseek-chat"
+      runs:
+        description: "Independent runs per case (K)"
+        required: true
+        default: "5"
+
+jobs:
+  live-evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build sysai-agent
+        working-directory: agent
+        run: cargo build --release --bin sysai-agent
+
+      - name: Install uv & Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - run: uv python install 3.12
+
+      - name: Sync brain
+        working-directory: brain
+        run: uv sync --python 3.12 --all-extras
+
+      - name: Run live multi-run stability evals
+        working-directory: brain
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          API_KEY_ENV="DEEPSEEK_API_KEY"
+          if [ "${{ inputs.provider }}" = "gemini" ]; then
+            API_KEY_ENV="GEMINI_API_KEY"
+          fi
+          uv run --python 3.12 sysai eval run \
+            --runs "${{ inputs.runs }}" \
+            --provider "${{ inputs.provider }}" \
+            --model "${{ inputs.model }}" \
+            --api-key-env "$API_KEY_ENV" \
+            --repo-root .. \
+            --min-worst-case 0.85
+
+      - name: Upload live evals scorecard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evals-live-scorecard
+          path: |
+            evals/reports/latest.json
+            evals/reports/latest.md
