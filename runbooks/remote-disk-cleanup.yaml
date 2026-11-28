@@ -1,0 +1,28 @@
+id: remote-disk-cleanup
+version: "1.0"
+title: "Удалённый ПК: закончилось место на диске C:"
+transport: remote_gui
+os_targets: [windows]
+symptoms:
+  - "закончилось место на диске c"
+  - "красный диск c"
+  - "диск c заполнен"
+  - "очистка диска"
+  - "disk c"
+read_only_steps:
+  - id: capture_disk_screen
+    collector: screen.capture
+    params:
+      privacy_redact: true
+diagnosis_hints:
+  - "Сначала проверь свободное место через экран и Read-Only рецепт host_health_audit."
+  - "Никогда не удаляй папки Рабочий стол, Документы, Фото и C:\\Windows — только %TEMP% и Корзину после явного подтверждения человека."
+allowed_remediations:
+  - action_id: gui.run_recipe
+    when: "Подтверждена нехватка места на диске C: и скопление временных файлов в %TEMP%/Корзине."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "disk_c_free_gb_increased"
+    rollback_note: "Очистка %TEMP% и Корзины необратима; запрашивай обязательное подтверждение владельца."

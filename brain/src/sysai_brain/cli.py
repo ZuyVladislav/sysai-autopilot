@@ -95,8 +95,9 @@ def runbook_list(
 ) -> None:
     """Показать загруженные Runbooks."""
     reg = RunbookRegistry.load_dir(directory)
-    table = Table(title="SysAI v2 Runbooks")
+    table = Table(title="SysAI v3 Runbooks")
     table.add_column("ID")
+    table.add_column("Транспорт")
     table.add_column("Версия")
     table.add_column("ОС")
     table.add_column("Шагов RO")
@@ -104,6 +105,7 @@ def runbook_list(
     for rb in reg.list_all():
         table.add_row(
             rb.id,
+            rb.transport,
             rb.version,
             ", ".join(rb.os_targets),
             str(len(rb.read_only_steps)),

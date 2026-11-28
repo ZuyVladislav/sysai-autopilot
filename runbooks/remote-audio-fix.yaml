@@ -1,0 +1,30 @@
+id: remote-audio-fix
+version: "1.0"
+title: "Удалённый ПК: нет звука / сбилось аудиоустройство"
+transport: remote_gui
+os_targets: [windows, macos]
+symptoms:
+  - "нет звука"
+  - "пропал звук"
+  - "не работают динамики"
+  - "audio muted"
+  - "s/pdif"
+  - "bluetooth наушники"
+read_only_steps:
+  - id: capture_audio_screen
+    collector: screen.capture
+    params:
+      privacy_redact: true
+diagnosis_hints:
+  - "Сначала сними Read-Only кадр и проверь состояние микшера, mute и выбранного аудиоустройства (динамики vs S/PDIF/Bluetooth)."
+  - "Замажь любые личные окна/пароли через VisualPrivacyRedactor перед анализом."
+  - "Если открыт банк или мессенджер — немедленно остановись (HARD_BLOCK)."
+allowed_remediations:
+  - action_id: gui.fix_audio
+    when: "Аудиовыход выключен (muted) или переключился на неактивное устройство (например S/PDIF)."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "audio_unmuted_and_speakers_active"
+    rollback_note: "Громкость и устройство вывода можно вернуть в трее Windows/macOS одним кликом."

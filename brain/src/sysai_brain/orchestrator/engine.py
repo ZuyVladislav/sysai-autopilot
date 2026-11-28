@@ -88,7 +88,7 @@ class InvestigationEngine:
         runbook = (
             self._runbooks.get(runbook_id)
             if runbook_id is not None
-            else self._runbooks.match_symptom(symptom, os_target=agent_info.os)
+            else self._runbooks.match_symptom(symptom, os_target=agent_info.os, transport="agent")
         )
         self._store.create_incident(
             incident_id=incident_id,

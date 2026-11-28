@@ -1,0 +1,46 @@
+id: remote-app-install
+version: "1.0"
+title: "Удалённый ПК: установка/обновление ПО, UAC и зависшая 1С"
+transport: remote_gui
+os_targets: [windows, macos]
+symptoms:
+  - "установить программу"
+  - "обновить драйвер"
+  - "winget"
+  - "uac"
+  - "зависла 1с"
+  - "1c:enterprise"
+  - "не отвечает"
+read_only_steps:
+  - id: capture_app_screen
+    collector: screen.capture
+    params:
+      privacy_redact: true
+diagnosis_hints:
+  - "Для установки ПО используй только доверенные пакеты Winget из белого списка или пошаговый GUI-установщик."
+  - "Любое подтверждение UAC (gui.handle_uac) и перезапуск зависшей 1С (app_restart) требуют явного Ed25519 подтверждения человека."
+allowed_remediations:
+  - action_id: gui.run_recipe
+    when: "Требуется тихая установка доверенного пакета через Winget или перезапуск зависшей офисной программы (1С)."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "app_installed_or_recovered"
+    rollback_note: "Перезапуск зависшего процесса может сбросить несохранённые данные окна."
+  - action_id: gui.handle_uac
+    when: "На экране открыт системный запрос UAC для подтверждённого оператором установщика."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "uac_prompt_closed"
+    rollback_note: "Отклонение UAC безопасно отменяет повышение прав."
+  - action_id: gui.safe_reboot
+    when: "Установщик драйвера/обновления требует запланированной перезагрузки ПК."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "host_reconnected_after_reboot"
+    rollback_note: "Перезагрузка закрывает все открытые приложения; обязательно предупредить пользователя ПК."

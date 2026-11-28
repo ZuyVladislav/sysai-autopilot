@@ -35,6 +35,7 @@ from sysai_brain.remote_gui.policy import (
     detect_screen_prompt_injection,
 )
 from sysai_brain.remote_gui.privacy import RedactedFrameResult, VisualPrivacyRedactor
+from sysai_brain.runbooks.engine import RunbookRegistry
 
 
 class RemoteDiagnosisOutput(BaseModel):
@@ -80,6 +81,7 @@ class RemoteInspectionReport(BaseModel):
 
     session: RemoteSessionInfo
     capture_id: str
+    runbook_id: str | None = None
     redacted_frame: RedactedFrameResult
     ui_elements_count: int
     diagnosis: RemoteDiagnosisOutput
@@ -395,6 +397,7 @@ class RemoteSessionOrchestrator:
         allowed_approvers: list[str],
         analyzer: RemoteScreenAnalyzer | None = None,
         privacy_redactor: VisualPrivacyRedactor | None = None,
+        runbooks: RunbookRegistry | None = None,
         approval_ttl_secs: int = 300,
         session_timeout_secs: int = 900,
     ) -> None:
@@ -406,6 +409,7 @@ class RemoteSessionOrchestrator:
         self._allowed_approvers = set(allowed_approvers)
         self._analyzer = analyzer or DeterministicRemoteAnalyzer()
         self._redactor = privacy_redactor or VisualPrivacyRedactor()
+        self._runbooks = runbooks
         self._approval_ttl_secs = approval_ttl_secs
         self._session_timeout_secs = session_timeout_secs
 
@@ -471,6 +475,15 @@ class RemoteSessionOrchestrator:
         session = self.get_session(session_id)
         frame = await self._backend.capture_frame(session_id)
         redacted = self._redactor.redact_frame(frame)
+        matched_rb = (
+            self._runbooks.match_symptom(
+                f"{symptom}\n{redacted.cleaned_ocr_text}",
+                os_target=session.remote_platform,
+                transport="remote_gui",
+            )
+            if self._runbooks is not None
+            else None
+        )
 
         diagnosis = await self._analyzer.analyze(
             symptom=symptom,
@@ -560,6 +573,7 @@ class RemoteSessionOrchestrator:
         return RemoteInspectionReport(
             session=session,
             capture_id=frame.capture_id,
+            runbook_id=matched_rb.id if matched_rb is not None else None,
             redacted_frame=redacted,
             ui_elements_count=len(frame.ui_elements),
             diagnosis=diagnosis,

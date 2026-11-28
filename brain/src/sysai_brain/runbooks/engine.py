@@ -1,4 +1,4 @@
-"""Движок декларативных YAML Runbooks с жёсткой схемной валидацией."""
+"""Движок декларативных YAML Runbooks для Transport A (`agent`) и Transport B (`remote_gui`)."""
 
 from __future__ import annotations
 
@@ -10,11 +10,23 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sysai_brain.protocol.models import CollectorKind
 
+RunbookTransport = Literal["agent", "remote_gui", "hybrid"]
+
 AllowedActionId = Literal[
+    # Transport A (Rust sysai-agent)
     "service.restart",
     "fs.clean_dir",
     "net.flush_dns",
     "proc.terminate",
+    # Transport B (Remote GUI RustDesk / AnyDesk / RuDesktop)
+    "gui.click",
+    "gui.type_text",
+    "gui.press_key",
+    "gui.scroll",
+    "gui.handle_uac",
+    "gui.fix_audio",
+    "gui.safe_reboot",
+    "gui.run_recipe",
 ]
 
 
@@ -51,7 +63,8 @@ class Runbook(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     version: str = Field(min_length=1)
     title: str = Field(min_length=1)
-    os_targets: list[Literal["linux", "windows"]] = Field(min_length=1)
+    transport: RunbookTransport = "agent"
+    os_targets: list[Literal["linux", "windows", "macos"]] = Field(min_length=1)
     symptoms: list[str] = Field(min_length=1)
     read_only_steps: list[RunbookCollectStep] = Field(min_length=1)
     diagnosis_hints: list[str] = Field(default_factory=list)
@@ -59,7 +72,7 @@ class Runbook(BaseModel):
 
 
 class RunbookRegistry:
-    """Реестр и матчер YAML Runbooks."""
+    """Реестр и матчер YAML Runbooks для обоих транспортов SysAI v3."""
 
     def __init__(self, runbooks: list[Runbook]) -> None:
         self._by_id: dict[str, Runbook] = {}
@@ -78,20 +91,29 @@ class RunbookRegistry:
             loaded.append(Runbook.model_validate(raw))
         return cls(loaded)
 
-    def list_all(self) -> list[Runbook]:
-        return list(self._by_id.values())
+    def list_all(self, *, transport: RunbookTransport | None = None) -> list[Runbook]:
+        if transport is None:
+            return list(self._by_id.values())
+        return [rb for rb in self._by_id.values() if rb.transport in {transport, "hybrid"}]
 
     def get(self, runbook_id: str) -> Runbook:
         if runbook_id not in self._by_id:
             raise KeyError(f"Runbook '{runbook_id}' не найден")
         return self._by_id[runbook_id]
 
-    def match_symptom(self, symptom: str, os_target: str | None = None) -> Runbook | None:
-        """Подбирает наиболее релевантный runbook по ключевым симптомам."""
+    def match_symptom(
+        self,
+        symptom: str,
+        os_target: str | None = None,
+        transport: RunbookTransport | None = None,
+    ) -> Runbook | None:
+        """Подбирает наиболее релевантный runbook по ключевым симптомам, ОС и транспорту."""
         lower = symptom.lower()
         best: tuple[int, Runbook] | None = None
 
         for rb in self._by_id.values():
+            if transport is not None and rb.transport not in {transport, "hybrid"}:
+                continue
             if os_target and os_target.lower() not in rb.os_targets:
                 continue
             score = sum(1 for kw in rb.symptoms if kw.lower() in lower)
@@ -100,4 +122,6 @@ class RunbookRegistry:
 
         if best is not None:
             return best[1]
+        if transport == "remote_gui":
+            return None
         return self._by_id.get("host-health-triage")
