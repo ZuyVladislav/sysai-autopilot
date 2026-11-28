@@ -127,6 +127,7 @@ class FakeAgentClient(AgentClient):
 class RecordingTelegramSender:
     def __init__(self) -> None:
         self.messages: list[tuple[int, str, dict[str, Any] | None]] = []
+        self.photos: list[tuple[int, bytes, str, dict[str, Any] | None]] = []
         self.callbacks: list[tuple[str, str]] = []
 
     async def send_message(
@@ -136,6 +137,15 @@ class RecordingTelegramSender:
         reply_markup: dict[str, Any] | None = None,
     ) -> None:
         self.messages.append((chat_id, text, reply_markup))
+
+    async def send_photo(
+        self,
+        chat_id: int,
+        photo_bytes: bytes,
+        caption: str = "",
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        self.photos.append((chat_id, photo_bytes, caption, reply_markup))
 
     async def answer_callback(self, callback_query_id: str, text: str = "") -> None:
         self.callbacks.append((callback_query_id, text))

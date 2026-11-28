@@ -38,8 +38,11 @@ runbook_app = typer.Typer(help="Управление и валидация YAML 
 host_app = typer.Typer(help="Read-Only диагностика целевых узлов.")
 plan_app = typer.Typer(help="Просмотр, подтверждение и отклонение планов ремонта (HITL).")
 mcp_app = typer.Typer(help="MCP-сервер SysAI v2.")
-bot_app = typer.Typer(help="Telegram HITL-бот SysAI v2.")
+bot_app = typer.Typer(help="Telegram HITL-бот SysAI v3.")
 eval_app = typer.Typer(help="Автоматический стенд оценки стабильности (multi-run + worst-case).")
+remote_app = typer.Typer(
+    help="Управление и аудит удалённых GUI-сессий (RustDesk/AnyDesk/RuDesktop)."
+)
 
 app.add_typer(runbook_app, name="runbook")
 app.add_typer(host_app, name="host")
@@ -47,6 +50,7 @@ app.add_typer(plan_app, name="plan")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(bot_app, name="bot")
 app.add_typer(eval_app, name="eval")
+app.add_typer(remote_app, name="remote")
 
 
 @app.callback()
@@ -421,6 +425,46 @@ def eval_run(
     typer.echo(render_markdown_scorecard(report))
     if not report.release_gate_passed:
         raise typer.Exit(code=1)
+
+
+@remote_app.command("audit-verify")
+def remote_audit_verify(
+    log: Path = typer.Option(
+        Path("./sysai-remote-audit.jsonl"),
+        "--log",
+        help="Путь к JSONL журналу аудита удалённых GUI-сессий",
+    ),
+) -> None:
+    """Проверить целостность SHA-256 hash-chain журнала удалённых GUI-сессий."""
+    from sysai_brain.remote_gui import verify_remote_audit_file
+
+    report = verify_remote_audit_file(log)
+    typer.echo(report.model_dump_json(indent=2))
+    if not report.valid:
+        raise typer.Exit(code=1)
+
+
+@remote_app.command("providers")
+def remote_providers() -> None:
+    """Показать зарегистрированные Remote GUI провайдеры и их статус в локальном PATH."""
+    from sysai_brain.remote_gui import DEFAULT_PROVIDERS, resolve_provider_executable
+
+    table = Table(title="SysAI v3 Remote GUI Providers")
+    table.add_column("ID")
+    table.add_column("Провайдер")
+    table.add_column("Open-Source")
+    table.add_column("Env Override")
+    table.add_column("Обнаружен локально")
+    for pid, spec in DEFAULT_PROVIDERS.items():
+        exe = resolve_provider_executable(spec)
+        table.add_row(
+            pid,
+            spec.display_name,
+            "yes" if spec.open_source else "no",
+            spec.env_exe_var,
+            exe or "не найден",
+        )
+    console.print(table)
 
 
 if __name__ == "__main__":

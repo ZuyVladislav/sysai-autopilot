@@ -1,5 +1,12 @@
 """Transport B (SysAI v3): безопасный адаптер удалённых GUI-сессий (RustDesk / AnyDesk / RuDesktop)."""
 
+from sysai_brain.remote_gui.audit import (
+    GENESIS_HASH,
+    RemoteAuditEntry,
+    RemoteAuditLog,
+    RemoteAuditVerificationReport,
+    verify_remote_audit_file,
+)
 from sysai_brain.remote_gui.backend import (
     LocalCliRemoteGuiBackend,
     MockRemoteGuiBackend,
@@ -27,6 +34,30 @@ from sysai_brain.remote_gui.models import (
     UiElement,
     ViewportBox,
 )
+from sysai_brain.remote_gui.orchestrator import (
+    DeterministicRemoteAnalyzer,
+    OpenAICompatibleRemoteVisionAnalyzer,
+    RemoteDiagnosisOutput,
+    RemoteExecutionReport,
+    RemoteInspectionReport,
+    RemotePlanRecord,
+    RemoteScreenAnalyzer,
+    RemoteSessionOrchestrator,
+    build_remote_analyzer,
+)
+from sysai_brain.remote_gui.policy import (
+    RemotePolicyConfig,
+    RemotePolicyGate,
+    RemotePolicyViolation,
+    detect_screen_prompt_injection,
+)
+from sysai_brain.remote_gui.privacy import (
+    BLOCKED_APP_CATEGORIES,
+    RedactedFrameResult,
+    VisualPrivacyRedactor,
+    detect_blocked_app,
+    redact_sensitive_screen_text,
+)
 from sysai_brain.remote_gui.providers import (
     DEFAULT_PROVIDERS,
     DuplicateConnectError,
@@ -43,8 +74,11 @@ from sysai_brain.remote_gui.vision_geometry import (
 )
 
 __all__ = [
+    "BLOCKED_APP_CATEGORIES",
     "DEFAULT_PROVIDERS",
+    "GENESIS_HASH",
     "ActionOutcome",
+    "DeterministicRemoteAnalyzer",
     "DuplicateConnectError",
     "GuiClickAction",
     "GuiFixAudioAction",
@@ -57,23 +91,43 @@ __all__ = [
     "LocalCliRemoteGuiBackend",
     "MockRemoteGuiBackend",
     "MockRemoteMachineState",
+    "OpenAICompatibleRemoteVisionAnalyzer",
     "ProviderSpec",
+    "RedactedFrameResult",
     "RemoteActionPlan",
+    "RemoteAuditEntry",
+    "RemoteAuditLog",
+    "RemoteAuditVerificationReport",
+    "RemoteDiagnosisOutput",
+    "RemoteExecutionReport",
     "RemoteFrame",
     "RemoteGuiAction",
     "RemoteGuiBackend",
     "RemoteGuiError",
+    "RemoteInspectionReport",
+    "RemotePlanRecord",
     "RemotePlatform",
+    "RemotePolicyConfig",
+    "RemotePolicyGate",
+    "RemotePolicyViolation",
     "RemoteProviderId",
+    "RemoteScreenAnalyzer",
     "RemoteSessionInfo",
+    "RemoteSessionOrchestrator",
     "RemoteStepResult",
     "SingleConnectLatch",
     "UiElement",
     "ViewportBox",
+    "VisualPrivacyRedactor",
+    "build_remote_analyzer",
+    "detect_blocked_app",
+    "detect_screen_prompt_injection",
     "detect_ui_elements",
     "detect_viewport",
     "frames_visually_changed",
     "get_provider_spec",
     "normalize_target_id",
+    "redact_sensitive_screen_text",
     "resolve_provider_executable",
+    "verify_remote_audit_file",
 ]

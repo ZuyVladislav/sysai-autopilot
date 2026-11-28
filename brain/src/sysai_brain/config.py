@@ -41,6 +41,16 @@ class TelegramConfig(BaseModel):
     allowed_user_ids: list[int] = Field(default_factory=list)
 
 
+class RemoteGuiConfig(BaseModel):
+    enabled: bool = False
+    default_provider: Literal["rustdesk", "anydesk", "rudesktop"] = "rustdesk"
+    session_timeout_secs: int = Field(default=900, ge=60, le=3600)
+    audit_log_path: Path = Path("./sysai-remote-audit.jsonl")
+    replay_db_path: Path = Path("./sysai-remote-nonces.jsonl")
+    allow_uac_handling: bool = True
+    allow_safe_reboot: bool = True
+
+
 class HostConfig(BaseModel):
     host_id: str
     transport: Literal["stdio", "http"] = "stdio"
@@ -57,6 +67,7 @@ class BrainConfig(BaseModel):
     vision: VisionConfig = Field(default_factory=VisionConfig)
     approval: ApprovalConfig = Field(default_factory=ApprovalConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
+    remote_gui: RemoteGuiConfig = Field(default_factory=RemoteGuiConfig)
     hosts: list[HostConfig] = Field(default_factory=list)
 
     def get_host(self, host_id: str) -> HostConfig:
