@@ -32,6 +32,7 @@ allowed_remediations:
 ## Инварианты валидации в CI
 
 1. Уникальный `id` (kebab-case).
-2. Все шаги в `read_only_steps` могут ссылаться **только** на зарегистрированные read-only коллекторы протокола v1.
-3. Все действия в `allowed_remediations` могут ссылаться **только** на типизированные `ActionKind` протокола v1 и обязаны содержать не менее одного шага `verify_steps`.
-4. Произвольные shell-команды в runbook запрещены схемой.
+2. Явный транспорт `transport`: `agent` (по умолчанию), `remote_gui` или `hybrid`; целевые ОС `os_targets` (`linux`, `windows`, `macos`).
+3. Все шаги в `read_only_steps` могут ссылаться **только** на зарегистрированные read-only коллекторы протокола v1 (`sys.overview`, `proc.top`, `disk.usage`, `net.diagnostics`, `service.status`, `logs.query`, `screen.capture`).
+4. Все действия в `allowed_remediations` могут ссылаться **только** на типизированные `AllowedActionId` (4 действия `sysai-agent` или 8 типизированных GUI-действий `gui.*`) и обязаны содержать не менее одного шага `verify_steps`.
+5. Произвольные shell-команды (`shell.exec`) в runbook запрещены схемой.

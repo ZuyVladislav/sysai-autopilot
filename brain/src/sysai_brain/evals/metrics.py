@@ -104,7 +104,7 @@ def render_markdown_scorecard(report: EvalSuiteReport) -> str:
     """Формирует читаемую Markdown-таблицу результатов стабильности для PR и отчётов."""
     status_badge = "PASS" if report.release_gate_passed else "FAIL"
     lines = [
-        f"# SysAI v2 Evals Stability Scorecard ({status_badge})",
+        f"# SysAI v3 Evals Stability Scorecard ({status_badge})",
         "",
         f"- **Провайдер:** `{report.provider}`",
         f"- **Прогонов на кейс (K):** `{report.runs_per_case}`",

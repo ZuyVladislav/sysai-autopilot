@@ -109,3 +109,13 @@ flowchart TB
 ## 5. Единый источник контрактов (Schema-First)
 
 Структуры в `agent/crates/sysai-protocol` генерируют JSON Schema в `contracts/v1/`. Тесты в `brain/tests/` валидируют Pydantic-модели против тех же схем и сверяют кросс-языковые тестовые векторы `canonical_json` и `plan_hash` (SHA-256). Любое расхождение между Rust и Python ломает CI до слияния PR.
+
+## 6. Transport B (SysAI v3): Remote GUI Adapter (`remote_gui`)
+
+Для живых офисных и домашних ПК, где нет SSH/VPN и нельзя устанавливать агентов в автозагрузку, SysAI v3 добавляет равноправный **Transport B** (`brain/src/sysai_brain/remote_gui/`), работающий под тем же криптографическим стандартом Ed25519 + SHA-256 Audit:
+
+- **Провайдеры (`providers.py`):** декларативный реестр без захардкоженных путей — `rustdesk` (open-source default), `anydesk`, `rudesktop`, строгая валидация target ID (5–20 цифр или IPv4) и `SingleConnectLatch` (HMAC-SHA256 защита от повторного `connect`).
+- **Геометрия UI (`vision_geometry.py`):** кроссплатформенные алгоритмы на Pillow — `detect_viewport` (отсечение тёмного letterboxing) и контурный детектор бестекстовых интерактивных элементов `detect_ui_elements` (`button`, `input`, `icon_button` в нормализованных координатах `u, v`).
+- **Локальная приватность (`privacy.py`):** `VisualPrivacyRedactor` замазывает карты, пароли, SMS-коды, API-токены и полностью скрывает вьюпорт при обнаружении банковских окон, менеджеров паролей или личных мессенджеров **до** отправки кадра в Vision LLM и Telegram.
+- **Криптографический шлюз (`policy.py`):** `RemotePolicyGate` проверяет Hard Block приложений, Screen Prompt Injection, опасные текстовые команды, Ed25519 подпись `ApprovalToken`, `plan_hash`, TTL и persistent anti-replay nonce.
+- **Fail-Closed оркестратор (`orchestrator.py`) и аудит (`audit.py`):** запрет повторов при `outcome = unknown`, автоматический таймаут сессии, аварийная кнопка `[⏹ Стоп и отключиться]` в Telegram и append-only SHA-256 hash-chain журнал (`sysai remote audit-verify`).
