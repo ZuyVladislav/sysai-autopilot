@@ -1,8 +1,8 @@
-# Архитектура SysAI v2 (`ARCHITECTURE.md`)
+# Архитектура SysAI v3 (`ARCHITECTURE.md`)
 
 ## 1. Обзор и границы доверия
 
-SysAI v2 разделён на два независимых контура с формальной границей доверия между ними:
+SysAI v3 разделён на два независимых контура с формальной границей доверия между ними и двумя равноправными транспортами (Transport A — Rust-агент `sysai-agent`, Transport B — Remote GUI Adapter `remote_gui`):
 
 1. **Execution & Telemetry Plane — `sysai-agent` (Rust):**
    - Запускается на конечном узле (Linux-сервер или Windows/Linux рабочая станция) как один нативный бинарник.
@@ -119,3 +119,10 @@ flowchart TB
 - **Локальная приватность (`privacy.py`):** `VisualPrivacyRedactor` замазывает карты, пароли, SMS-коды, API-токены и полностью скрывает вьюпорт при обнаружении банковских окон, менеджеров паролей или личных мессенджеров **до** отправки кадра в Vision LLM и Telegram.
 - **Криптографический шлюз (`policy.py`):** `RemotePolicyGate` проверяет Hard Block приложений, Screen Prompt Injection, опасные текстовые команды, Ed25519 подпись `ApprovalToken`, `plan_hash`, TTL и persistent anti-replay nonce.
 - **Fail-Closed оркестратор (`orchestrator.py`) и аудит (`audit.py`):** запрет повторов при `outcome = unknown`, автоматический таймаут сессии, аварийная кнопка `[⏹ Стоп и отключиться]` в Telegram и append-only SHA-256 hash-chain журнал (`sysai remote audit-verify`).
+- **Живой OS-адаптер (`win32_native.py`, `ocr.py`, `backend.py`):**
+  - **Windows 10/11 (нативный живой режим на стандартном `ctypes` + `Pillow`):** DPI awareness (`PerMonitorV2`), привязка top-level окна процесса провайдера (`rustdesk.exe`, `rudesktop.exe`, `anydesk.exe`) по `HWND`/`PID` с валидацией перед каждым шагом, захват через `PrintWindow` (`PW_CLIENTONLY | PW_RENDERFULLCONTENT` → fallback на полный `PW_RENDERFULLCONTENT` для GPU/Sciter-окон → `BitBlt`), локальный OCR (`Tesseract` → нативный Windows 10/11 WinRT `Windows.Media.Ocr.OcrEngine` → PNG `tEXt`), строгая проверка `GetForegroundWindow == target_hwnd` перед Win32 `SendInput` (DPI-маппинг координат с clamping, `KEYEVENTF_UNICODE` для кириллицы/латиницы, allowlist клавиш и статических рецептов), переход в `frozen_unknown` при сбое после отправки ввода.
+  - **Linux / macOS:** Read-Only захват экрана через `grim`/`scrot`/`import`/`screencapture` (если активна GUI-сессия) и `MockRemoteGuiBackend` для CI/Evals; живая инъекция GUI-ввода на Linux/macOS работает в режиме честного fail-closed (`outcome = "not_sent"`), для Linux-серверов используется Transport A (`sysai-agent`).
+- **Единая фабрика и интеграция (`factory.py`, `cli.py`, `mcp_server/server.py`):**
+  - `sysai bot serve` автоматически подключает `RemoteSessionOrchestrator` при `remote_gui.enabled = true`.
+  - `sysai remote inspect <target_id> --provider rudesktop|rustdesk|anydesk --symptom "..." [--mock] [--attach-running]` выполняет строго Read-Only инспекцию, сохраняет замазанный PNG и возвращает JSON-диагноз без мутаций.
+  - MCP-сервер (`sysai-v3`) при `remote_gui.enabled = true` экспортирует Read-Only инструменты `sysai_remote_providers` и `sysai_remote_inspect` с эфемерным ключом и пустым `allowed_approvers`, физически исключая подпись и выполнение мутаций из MCP.

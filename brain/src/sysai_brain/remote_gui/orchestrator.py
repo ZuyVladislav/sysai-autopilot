@@ -16,7 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sysai_brain.protocol.models import ApprovalToken, ApprovalTokenPayload, RiskLevel
 from sysai_brain.remote_gui.audit import RemoteAuditLog
-from sysai_brain.remote_gui.backend import RemoteGuiBackend
+from sysai_brain.remote_gui.backend import (
+    LocalCliRemoteGuiBackend,
+    RemoteGuiBackend,
+    RemoteGuiError,
+)
 from sysai_brain.remote_gui.models import (
     GuiFixAudioAction,
     GuiHandleUacAction,
@@ -463,6 +467,64 @@ class RemoteSessionOrchestrator:
             symptom=symptom,
             actor=actor,
         )
+
+    async def attach_and_inspect(
+        self,
+        *,
+        provider: RemoteProviderId,
+        symptom: str,
+        remote_platform: RemotePlatform = "windows",
+        actor: str = "operator:local",
+    ) -> RemoteInspectionReport:
+        """Read-Only привязка к уже открытому окну провайдера без запуска нового connect."""
+        if not isinstance(self._backend, LocalCliRemoteGuiBackend):
+            raise RemoteGuiError(
+                "Режим attach_running_window поддерживается только в LocalCliRemoteGuiBackend"
+            )
+        session = await self._backend.attach_running_window(
+            provider=provider,
+            remote_platform=remote_platform,
+            session_timeout_secs=self._session_timeout_secs,
+        )
+        self._sessions[session.session_id] = session
+        self._audit.append(
+            session_id=session.session_id,
+            provider=provider,
+            target_hmac=session.target_hmac,
+            category="connect",
+            actor=actor,
+            outcome="allow",
+            summary=f"Read-Only привязка к окну {provider} ({session.target_id_masked})",
+        )
+        return await self.inspect_existing_session(
+            session_id=session.session_id,
+            symptom=symptom,
+            actor=actor,
+        )
+
+    async def disconnect_session(
+        self,
+        *,
+        session_id: str,
+        actor: str = "operator:local",
+    ) -> bool:
+        """Штатно завершает Read-Only или рабочую сессию и фиксирует disconnect в журнале аудита."""
+        sess = self.get_session(session_id)
+        if sess.status == "disconnected":
+            return True
+        disconnected = await self._backend.disconnect(session_id)
+        sess.status = "disconnected"
+        self._audit.append(
+            session_id=session_id,
+            provider=sess.provider,
+            target_hmac=sess.target_hmac,
+            category="disconnect",
+            actor=actor,
+            outcome="allow",
+            summary="Сессия удалённого GUI завершена штатно",
+            details={"disconnected": disconnected},
+        )
+        return disconnected
 
     async def inspect_existing_session(
         self,

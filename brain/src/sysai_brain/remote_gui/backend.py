@@ -1,14 +1,20 @@
-"""Абстракция `RemoteGuiBackend`, живой CLI-бэкенд (RustDesk/AnyDesk/RuDesktop) и `MockRemoteGuiBackend`."""
+"""Абстракция `RemoteGuiBackend`, живой кроссплатформенный `LocalCliRemoteGuiBackend` и `MockRemoteGuiBackend`."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -28,7 +34,9 @@ from sysai_brain.remote_gui.models import (
     RemoteProviderId,
     RemoteSessionInfo,
     RemoteStepResult,
+    ViewportBox,
 )
+from sysai_brain.remote_gui.ocr import extract_local_ocr_text
 from sysai_brain.remote_gui.providers import (
     SingleConnectLatch,
     get_provider_spec,
@@ -42,6 +50,33 @@ from sysai_brain.remote_gui.vision_geometry import (
     embed_png_text_chunk,
     frames_visually_changed,
 )
+from sysai_brain.remote_gui.win32_native import (
+    BoundWindow,
+    Win32DesktopDriver,
+    viewport_uv_to_screen_xy,
+)
+
+_SAFE_RECIPE_ARG_RE = re.compile(r"^[a-zA-Z0-9._-]{1,80}$")
+
+# Статические типизированные команды для разрешённых рецептов (без произвольной shell-интерполяции)
+_STATIC_WIN_RECIPES: dict[str, str] = {
+    "host_health_audit": (
+        'powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | '
+        'Select-Object CSName,LastBootUpTime,FreePhysicalMemory | ConvertTo-Json -Compress"'
+    ),
+    "emergency_disk_clean": (
+        'powershell -NoProfile -Command "Remove-Item -Path $env:TEMP\\* -Recurse -Force '
+        '-ErrorAction SilentlyContinue; Clear-RecycleBin -Force -ErrorAction SilentlyContinue"'
+    ),
+    "printer_spooler_reset": (
+        'powershell -NoProfile -Command "Restart-Service -Name Spooler -Force -ErrorAction SilentlyContinue"'
+    ),
+    "network_flush_diagnostics": 'cmd /c "ipconfig /flushdns && ping -n 2 1.1.1.1"',
+    "event_log_dump": (
+        "powershell -NoProfile -Command \"Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2} "
+        '-MaxEvents 5 | Format-Table TimeCreated,Id,Message -AutoSize"'
+    ),
+}
 
 
 class RemoteGuiError(RuntimeError):
@@ -51,6 +86,41 @@ class RemoteGuiError(RuntimeError):
 def _utc_iso(dt: datetime | None = None) -> str:
     base = dt or datetime.now(UTC)
     return base.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _build_safe_recipe_command(action: GuiRecipeAction) -> str | None:
+    """Строит команду для белого списка Windows-рецептов без произвольной интерполяции."""
+    if action.recipe_id in _STATIC_WIN_RECIPES:
+        return _STATIC_WIN_RECIPES[action.recipe_id]
+
+    if action.recipe_id == "service_resurrect":
+        svc = action.params.get("service_name", "Spooler").strip()
+        if not _SAFE_RECIPE_ARG_RE.match(svc):
+            return None
+        return (
+            f"powershell -NoProfile -Command \"Restart-Service -Name '{svc}' "
+            f'-Force -ErrorAction SilentlyContinue"'
+        )
+
+    if action.recipe_id == "winget_silent_install":
+        pkg = action.params.get("package_id", "").strip()
+        if not _SAFE_RECIPE_ARG_RE.match(pkg):
+            return None
+        return (
+            f"winget install --id {pkg} --silent "
+            "--accept-package-agreements --accept-source-agreements"
+        )
+
+    return None
+
+
+@dataclass
+class _CaptureContext:
+    session_id: str
+    png_bytes: bytes
+    width: int
+    height: int
+    viewport: ViewportBox
 
 
 class RemoteGuiBackend(ABC):
@@ -69,7 +139,7 @@ class RemoteGuiBackend(ABC):
 
     @abstractmethod
     async def capture_frame(self, session_id: str) -> RemoteFrame:
-        """Снимает один Read-Only кадр удалённого экрана с геометрией и UI-контурами."""
+        """Снимает один Read-Only кадр удалённого экрана с геометрией, UI-контурами и OCR."""
 
     @abstractmethod
     async def execute_action(
@@ -86,11 +156,13 @@ class RemoteGuiBackend(ABC):
 
 
 class LocalCliRemoteGuiBackend(RemoteGuiBackend):
-    """Кроссплатформенный локальный бэкенд, запускающий открытый RustDesk (или AnyDesk/RuDesktop) через CLI.
+    """Живой кроссплатформенный Remote GUI бэкенд (RustDesk / AnyDesk / RuDesktop).
 
-    Никаких захардкоженных локальных путей пользователя или проприетарных DLL:
-    исполняемый файл ищется через env (`SYSAI_RUSTDESK_EXE` / `SYSAI_ANYDESK_EXE` / `SYSAI_RUDESKTOP_EXE`)
-    или `PATH`. Поверх подключения жёстко действует `SingleConnectLatch` и `shell=False`.
+    - Windows 10/11: нативный Win32 `ctypes` драйвер (DPI-aware, поиск окна по PID/процессу,
+      `PrintWindow` + `BitBlt` fallback, проверка foreground-окна перед `SendInput`, Unicode ввод,
+      локальный OCR через Tesseract + нативный Windows WinRT OCR).
+    - Linux/macOS: Read-Only захват через `grim`/`scrot`/`import`/`screencapture` (если доступен
+      дисплей) и честный fail-closed `not_sent` для GUI-инъекции ввода.
     """
 
     def __init__(
@@ -98,12 +170,56 @@ class LocalCliRemoteGuiBackend(RemoteGuiBackend):
         *,
         latch: SingleConnectLatch | None = None,
         explicit_exe_paths: dict[RemoteProviderId, str] | None = None,
+        win32_driver: Win32DesktopDriver | None = None,
+        window_bind_timeout_secs: float = 8.0,
+        after_action_delay_secs: float = 0.45,
     ) -> None:
         self._latch = latch or SingleConnectLatch()
         self._explicit_exe_paths = explicit_exe_paths or {}
+        self._win32 = win32_driver or Win32DesktopDriver()
+        self._window_bind_timeout_secs = window_bind_timeout_secs
+        self._after_action_delay_secs = after_action_delay_secs
+
         self._sessions: dict[str, RemoteSessionInfo] = {}
         self._procs: dict[str, subprocess.Popen[bytes]] = {}
         self._fingerprints: dict[str, str] = {}
+        self._bound_windows: dict[str, BoundWindow] = {}
+        self._captures: dict[str, _CaptureContext] = {}
+
+    async def attach_running_window(
+        self,
+        *,
+        provider: RemoteProviderId,
+        remote_platform: RemotePlatform = "windows",
+        session_timeout_secs: int = 900,
+    ) -> RemoteSessionInfo:
+        """Привязывается к уже открытому окну провайдера без запуска нового `connect` (удобно для Read-Only smoke-теста)."""
+        if sys.platform != "win32":
+            raise RemoteGuiError("attach_running_window поддерживается только на Windows 10/11")
+        spec = get_provider_spec(provider)
+        windows = self._win32.list_provider_windows(spec.process_names)
+        if not windows:
+            raise RemoteGuiError(
+                f"Не найдено видимое окно провайдера {spec.display_name} ({', '.join(spec.process_names)}). "
+                "Убедитесь, что клиент запущен и не свёрнут."
+            )
+        chosen = windows[0]
+        now = datetime.now(UTC)
+        session_id = f"rsess-{uuid.uuid4().hex[:12]}"
+        fp = self._latch.fingerprint(provider, f"attached:{chosen.hwnd}")
+        info = RemoteSessionInfo(
+            session_id=session_id,
+            provider=provider,
+            target_id_masked="attached-window",
+            target_hmac=fp,
+            remote_platform=remote_platform,
+            connected_at=_utc_iso(now),
+            expires_at=_utc_iso(now + timedelta(seconds=session_timeout_secs)),
+            status="connected",
+        )
+        self._sessions[session_id] = info
+        self._bound_windows[session_id] = chosen
+        return info
 
     async def connect(
         self,
@@ -131,7 +247,6 @@ class LocalCliRemoteGuiBackend(RemoteGuiBackend):
                 shell=False,
             )
         except OSError as exc:
-            # Fail-closed: защёлку НЕ снимаем автоматически при неопределённом старте
             raise RemoteGuiError(f"Не удалось запустить {spec.display_name}: {exc}") from exc
 
         self._latch.mark_connected(fp)
@@ -150,15 +265,140 @@ class LocalCliRemoteGuiBackend(RemoteGuiBackend):
         self._sessions[session_id] = info
         self._procs[session_id] = proc
         self._fingerprints[session_id] = fp
+
+        # На Windows сразу пробуем найти и привязать окно сессии провайдера
+        if sys.platform == "win32":
+            bound = await self._wait_and_bind_window(provider, preferred_pid=proc.pid)
+            if bound is not None:
+                self._bound_windows[session_id] = bound
+
         return info
 
+    async def _wait_and_bind_window(
+        self,
+        provider: RemoteProviderId,
+        *,
+        preferred_pid: int | None = None,
+    ) -> BoundWindow | None:
+        spec = get_provider_spec(provider)
+        deadline = asyncio.get_running_loop().time() + self._window_bind_timeout_secs
+        while asyncio.get_running_loop().time() < deadline:
+            candidates = self._win32.list_provider_windows(
+                spec.process_names,
+                preferred_pid=preferred_pid,
+            )
+            if candidates:
+                return candidates[0]
+            await asyncio.sleep(0.25)
+        return None
+
     async def capture_frame(self, session_id: str) -> RemoteFrame:
-        if session_id not in self._sessions:
-            raise RemoteGuiError(f"Сессия '{session_id}' не найдена")
-        raise RemoteGuiError(
-            "Живой захват окна ОС требует активного GUI-дисплея / локального capture-адаптера. "
-            "Для автономных тестов и CI используйте MockRemoteGuiBackend."
+        info = self._sessions.get(session_id)
+        if info is None or info.status == "disconnected":
+            raise RemoteGuiError(f"Сессия '{session_id}' не найдена или отключена")
+
+        window_hints: list[str] = []
+        if sys.platform == "win32":
+            bound = self._bound_windows.get(session_id)
+            if bound is None:
+                proc = self._procs.get(session_id)
+                bound = await self._wait_and_bind_window(
+                    info.provider,
+                    preferred_pid=proc.pid if proc else None,
+                )
+            if bound is None:
+                raise RemoteGuiError(
+                    f"Не удалось привязать окно провайдера '{info.provider}' для сессии '{session_id}'"
+                )
+            fresh_bound = self._win32.validate_window(bound)
+            if fresh_bound is None:
+                raise RemoteGuiError(
+                    f"Окно провайдера '{info.provider}' закрыто или свёрнуто (fail-closed)"
+                )
+            self._bound_windows[session_id] = fresh_bound
+            try:
+                png_bytes, captured_rect, capture_method = self._win32.capture_window_png(
+                    fresh_bound
+                )
+            except RuntimeError as exc:
+                raise RemoteGuiError(str(exc)) from exc
+            self._bound_windows[session_id] = BoundWindow(
+                hwnd=fresh_bound.hwnd,
+                pid=fresh_bound.pid,
+                process_name=fresh_bound.process_name,
+                class_name=fresh_bound.class_name,
+                safe_title=fresh_bound.safe_title,
+                client_rect=captured_rect,
+            )
+            if fresh_bound.safe_title:
+                window_hints.append(fresh_bound.safe_title)
+            if fresh_bound.class_name:
+                window_hints.append(f"class:{fresh_bound.class_name}")
+            window_hints.append(f"capture:{capture_method}")
+        else:
+            png_bytes = self._capture_posix_fallback()
+
+        viewport = detect_viewport(png_bytes)
+        elements = detect_ui_elements(png_bytes)
+        ocr_text, ocr_engine = await extract_local_ocr_text(png_bytes)
+        if ocr_engine != "none":
+            window_hints.append(f"ocr:{ocr_engine}")
+
+        img = Image.open(io.BytesIO(png_bytes))
+        w, h = img.size
+        digest = hashlib.sha256(png_bytes).hexdigest()
+        capture_id = f"cap-{uuid.uuid4().hex[:12]}"
+        self._captures[capture_id] = _CaptureContext(
+            session_id=session_id,
+            png_bytes=png_bytes,
+            width=w,
+            height=h,
+            viewport=viewport,
         )
+        info.last_capture_id = capture_id
+
+        return RemoteFrame(
+            capture_id=capture_id,
+            session_id=session_id,
+            provider=info.provider,
+            captured_at=_utc_iso(),
+            width=w,
+            height=h,
+            sha256=digest,
+            png_bytes=png_bytes,
+            viewport=viewport,
+            ui_elements=elements,
+            ocr_text=ocr_text,
+            window_hints=window_hints,
+        )
+
+    @staticmethod
+    def _capture_posix_fallback() -> bytes:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            cmds: list[list[str]] = []
+            if sys.platform == "darwin" and shutil.which("screencapture"):
+                cmds.append(["screencapture", "-x", str(tmp_path)])
+            else:
+                if shutil.which("grim"):
+                    cmds.append(["grim", str(tmp_path)])
+                if shutil.which("scrot"):
+                    cmds.append(["scrot", "-o", str(tmp_path)])
+                if shutil.which("import"):
+                    cmds.append(["import", "-window", "root", str(tmp_path)])
+
+            for cmd in cmds:
+                res = subprocess.run(cmd, capture_output=True, check=False, timeout=8)
+                if res.returncode == 0 and tmp_path.is_file() and tmp_path.stat().st_size > 0:
+                    return tmp_path.read_bytes()
+
+            raise RemoteGuiError(
+                "Не удалось захватить экран на Linux/macOS: не найдены утилиты "
+                "(grim/scrot/import/screencapture) или отсутствует активная GUI-сессия."
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     async def execute_action(
         self,
@@ -166,23 +406,204 @@ class LocalCliRemoteGuiBackend(RemoteGuiBackend):
         capture_id: str,
         action: RemoteGuiAction,
     ) -> RemoteStepResult:
-        _ = (capture_id, action)
-        if session_id not in self._sessions:
+        info = self._sessions.get(session_id)
+        if info is None or info.status == "disconnected":
             return RemoteStepResult(
                 outcome="not_sent",
                 action_id=action.action_id,
                 summary=f"Сессия '{session_id}' не активна; ввод не отправлялся.",
             )
+        if info.status == "frozen_unknown":
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary="Сессия заморожена после outcome=unknown; слепые повторы запрещены.",
+            )
+
+        cap_ctx = self._captures.pop(capture_id, None)
+        if cap_ctx is None or cap_ctx.session_id != session_id:
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary=f"Контекст capture_id '{capture_id}' просрочен, не принадлежит сессии или уже использован.",
+            )
+
+        if sys.platform != "win32":
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary=(
+                    "Живая инъекция GUI-ввода в LocalCliRemoteGuiBackend реализована нативно для Windows 10/11; "
+                    "на Linux/macOS ввод не отправлялся (fail-closed: not_sent)."
+                ),
+            )
+
+        bound = self._bound_windows.get(session_id)
+        fresh = self._win32.validate_window(bound) if bound is not None else None
+        if fresh is None:
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary="Окно удалённой сессии закрыто или свёрнуто; ввод не отправлялся.",
+            )
+        self._bound_windows[session_id] = fresh
+
+        # Предварительная проверка составных действий, недоступных без локального агента
+        if isinstance(action, GuiRecipeAction) and _build_safe_recipe_command(action) is None:
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary=(
+                    f"Рецепт '{action.recipe_id}' недоступен в безопасном GUI-режиме без "
+                    "локального агента (fail-closed: not_sent)."
+                ),
+            )
+
+        # Аккуратно переводим фокус и строго проверяем, что foreground == целевое окно
+        if not self._win32.focus_window_and_verify(fresh.hwnd):
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary=(
+                    "Не удалось подтвердить фокус целевого окна удалённой сессии "
+                    "(возможно, фокус перехватило чужое окно); ввод НЕ отправлялся."
+                ),
+            )
+
+        input_possibly_sent = False
+        try:
+            input_possibly_sent = True
+            summary = await self._dispatch_win32_action(fresh, cap_ctx, action)
+        except Exception as exc:
+            if input_possibly_sent:
+                info.status = "frozen_unknown"
+                return RemoteStepResult(
+                    outcome="unknown",
+                    action_id=action.action_id,
+                    summary=f"Ошибка во время отправки ввода (сессия заморожена): {exc}",
+                )
+            return RemoteStepResult(
+                outcome="not_sent",
+                action_id=action.action_id,
+                summary=f"Ввод не отправлен: {exc}",
+            )
+
+        await asyncio.sleep(self._after_action_delay_secs)
+
+        try:
+            after_frame = await self.capture_frame(session_id)
+            changed = frames_visually_changed(cap_ctx.png_bytes, after_frame.png_bytes)
+        except Exception as exc:
+            info.status = "frozen_unknown"
+            return RemoteStepResult(
+                outcome="unknown",
+                action_id=action.action_id,
+                summary=f"Ввод был отправлен, но не удалось снять after-кадр (outcome=unknown): {exc}",
+            )
+
         return RemoteStepResult(
-            outcome="not_sent",
+            outcome="sent",
             action_id=action.action_id,
-            summary="Локальный GUI-инжектор ввода не подключён (fail-closed: not_sent).",
+            summary=summary,
+            visual_changed=changed,
+            after_frame=after_frame,
+            details={"hwnd": fresh.hwnd, "capture_consumed": capture_id},
         )
+
+    async def _dispatch_win32_action(
+        self,
+        fresh: BoundWindow,
+        cap_ctx: _CaptureContext,
+        action: RemoteGuiAction,
+    ) -> str:
+        if isinstance(action, GuiClickAction):
+            sx, sy = viewport_uv_to_screen_xy(
+                u=action.u,
+                v=action.v,
+                viewport=cap_ctx.viewport,
+                frame_width=cap_ctx.width,
+                frame_height=cap_ctx.height,
+                client_rect=fresh.client_rect,
+            )
+            self._win32.send_mouse_click(
+                sx,
+                sy,
+                button=action.button,
+                double_click=action.double_click,
+            )
+            return (
+                f"Клик ({action.button}, double={action.double_click}) по "
+                f"({action.u:.3f}, {action.v:.3f}) -> экран ({sx}, {sy})"
+            )
+
+        if isinstance(action, GuiScrollAction):
+            sx, sy = viewport_uv_to_screen_xy(
+                u=action.u,
+                v=action.v,
+                viewport=cap_ctx.viewport,
+                frame_width=cap_ctx.width,
+                frame_height=cap_ctx.height,
+                client_rect=fresh.client_rect,
+            )
+            self._win32.send_mouse_scroll(sx, sy, action.delta_x, action.delta_y)
+            return f"Прокрутка ({action.delta_x}, {action.delta_y}) в ({sx}, {sy})"
+
+        if isinstance(action, GuiPressKeyAction):
+            self._win32.send_key_combo(action.key)
+            return f"Отправлена клавиша '{action.key}'"
+
+        if isinstance(action, GuiTypeTextAction):
+            self._win32.send_unicode_text(action.text)
+            if action.submit:
+                await asyncio.sleep(0.05)
+                self._win32.send_key_combo("Return")
+            return f"Отправлен Unicode-ввод ({len(action.text)} симв., submit={action.submit})"
+
+        if isinstance(action, GuiHandleUacAction):
+            if action.decision == "accept":
+                self._win32.send_key_combo("alt+y")
+                await asyncio.sleep(0.08)
+                self._win32.send_key_combo("Return")
+                return "Отправлено подтверждение UAC (Alt+Y + Return)"
+            self._win32.send_key_combo("Escape")
+            return "Отправлен отказ UAC (Escape)"
+
+        if isinstance(action, GuiFixAudioAction):
+            cmd = (
+                "powershell -NoProfile -Command "
+                '"$ws = New-Object -ComObject WScript.Shell; '
+                '1..25 | ForEach-Object { $ws.SendKeys([char]175) }"'
+            )
+            await self._run_via_win_r(cmd)
+            return f"Отправлена команда включения/поднятия громкости аудио (target={action.volume_pct}%)"
+
+        if isinstance(action, GuiSafeRebootAction):
+            cmd = f"shutdown /r /t {action.delay_secs}"
+            await self._run_via_win_r(cmd)
+            return f"Отправлена команда безопасной перезагрузки через {action.delay_secs} с"
+
+        if isinstance(action, GuiRecipeAction):
+            recipe_cmd = _build_safe_recipe_command(action)
+            assert recipe_cmd is not None
+            await self._run_via_win_r(recipe_cmd)
+            return f"Запущен типизированный рецепт '{action.recipe_id}' через Win+R"
+
+        raise RuntimeError(f"Неподдерживаемое действие: {action.action_id}")
+
+    async def _run_via_win_r(self, command: str) -> None:
+        self._win32.send_key_combo("win+r")
+        await asyncio.sleep(0.35)
+        self._win32.send_unicode_text(command)
+        await asyncio.sleep(0.1)
+        self._win32.send_key_combo("Return")
 
     async def disconnect(self, session_id: str) -> bool:
         info = self._sessions.pop(session_id, None)
         proc = self._procs.pop(session_id, None)
         fp = self._fingerprints.pop(session_id, None)
+        self._bound_windows.pop(session_id, None)
+        for cid in [k for k, v in self._captures.items() if v.session_id == session_id]:
+            self._captures.pop(cid, None)
         if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
@@ -225,14 +646,9 @@ def _render_mock_desktop_png(state: MockRemoteMachineState) -> bytes:
     img = Image.new("RGB", (w, h), bg_color)
     draw = ImageDraw.Draw(img)
 
-    # Полезный вьюпорт рабочего стола
     pad_x, pad_y = (40, 28) if state.with_letterboxing else (0, 0)
     draw.rectangle([pad_x, pad_y, w - pad_x - 1, h - pad_y - 1], fill=(235, 240, 248))
-
-    # Заголовок окна
     draw.rectangle([pad_x + 20, pad_y + 20, w - pad_x - 20, pad_y + 56], fill=(40, 82, 140))
-
-    # Контрастные интерактивные кнопки и поле ввода для контурного детектора detect_ui_elements
     draw.rectangle(
         [pad_x + 40, pad_y + 90, pad_x + 320, pad_y + 126],
         fill=(255, 255, 255),
@@ -256,7 +672,6 @@ def _render_mock_desktop_png(state: MockRemoteMachineState) -> bytes:
             outline=(200, 120, 0),
         )
 
-    # Визуальный маркер состояния, чтобы after_frame отличался от before_frame после фикса
     status_color = (30, 160, 60)
     if (
         state.audio_muted
@@ -351,7 +766,6 @@ class MockRemoteGuiBackend(RemoteGuiBackend):
         self._valid_captures[capture_id] = png_bytes
         info.last_capture_id = capture_id
 
-        # Извлекаем встроенный tEXt-блок как локальный OCR
         from sysai_brain.vision.analyzer import LocalOcrVisionAnalyzer
 
         ocr_text = LocalOcrVisionAnalyzer._extract_png_text_chunks(png_bytes)

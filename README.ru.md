@@ -43,6 +43,13 @@
    - **Single-Connect Latch & Fail-Closed:** HMAC-защёлка против двойных подключений, запрет слепых повторов при `outcome = unknown`, жёсткий таймаут сессии и аварийная кнопка `[⏹ Стоп и отключиться]`.
    - **Гибридное выполнение:** быстрые типизированные рецепты (Spooler, звук, очистка temp, DNS, Winget, перезапуск 1С) + пошаговый визуальный ввод с Ed25519 подтверждением каждого чувствительного шага (включая UAC и `safe_reboot`).
 
+### Статус живого OS-адаптера Transport B по платформам
+
+| ОС машины оператора | Живой захват окна и локальный OCR | Живой fail-closed GUI-ввод (`SendInput`) | Примечание |
+| --- | --- | --- | --- |
+| **Windows 10 / 11** | **Нативно** (`ctypes` Win32 + `PerMonitorV2` DPI, привязка окна по `HWND`/`PID`, `PrintWindow` + `BitBlt` fallback, `Tesseract` + встроенный Windows WinRT `OcrEngine`) | **Нативно** (строгая проверка `foreground == target_hwnd`, DPI-маппинг мыши/скролла, `KEYEVENTF_UNICODE` для кириллицы/латиницы, allowlist клавиш и рецептов) | Без закрытых плагинов; работает из коробки с `RustDesk`, `RuDesktop`, `AnyDesk` |
+| **Linux / macOS** | Read-Only захват (`grim`/`scrot`/`import`/`screencapture` при наличии GUI-сессии) + `Tesseract` | **Fail-closed `not_sent`** (в CI и Evals используется `MockRemoteGuiBackend`) | Для управляемых Linux-серверов используется **Transport A (`sysai-agent` на Rust)** |
+
 ### 6 приоритетных боевых сценариев («Семейный и офисный ИТ-шник»)
 1. **Нет звука / сбилось аудиоустройство** (`remote-audio-fix.yaml`): проверка микшера/S/PDIF/Bluetooth → `gui.fix_audio` → визуальная проверка.
 2. **Не печатает принтер** (`remote-printer-fix.yaml`): зависший `Spooler` / статус «Автономная работа» → согласованный `service_resurrect(Spooler)` → проверка очереди.
@@ -102,9 +109,19 @@ uv run pytest -v
 uv run sysai eval run --runs 3 --provider replay_mock --repo-root ..
 ```
 
-### Работа в Telegram HITL с живым удалённым ПК
-- `/remote 123456789 нет звука` — однократное подключение через RustDesk (default), локальное замазывание секретов на кадре, отправка скриншота и кнопок `[✅ Разрешить шаг]`, `[❌ Отмена]`, `[⏹ Стоп и отключиться]`.
-- `/remote anydesk:987654321 не печатает принтер` или `/remote rudesktop:444555666 зависла 1С`.
+### Работа через CLI, Telegram HITL и Read-Only MCP с живым удалённым ПК
+- **CLI Read-Only инспекция (`sysai remote inspect` — сохраняет замазанный PNG и печатает JSON-диагноз без мутаций):**
+  ```bash
+  cd brain
+  # Детерминированный mock-прогон
+  uv run sysai remote inspect 123456789 --provider rudesktop --symptom "нет звука" --mock --out-png ./redacted.png
+  # Живое окно на Windows (привязка к открытому RuDesktop / RustDesk / AnyDesk)
+  uv run sysai remote inspect --attach-running --provider rudesktop --symptom "проверка экрана" --out-png ./redacted.png
+  ```
+- **Telegram HITL (`sysai bot serve`):** при `remote_gui.enabled = true` в `brain.toml` бот автоматически подключает `RemoteSessionOrchestrator` с Ed25519 ключами для `allowed_user_ids`:
+  - `/remote 123456789 нет звука` — однократное подключение через RustDesk (default), локальный OCR + замазывание секретов на кадре, отправка скриншота и кнопок `[✅ Разрешить шаг]`, `[❌ Отмена]`, `[⏹ Стоп и отключиться]`.
+  - `/remote anydesk:987654321 не печатает принтер` или `/remote rudesktop:444555666 зависла 1С`.
+- **MCP-сервер (`sysai mcp serve`):** при `remote_gui.enabled = true` публикует строго Read-Only инструменты `sysai_remote_providers` и `sysai_remote_inspect` (эфемерный ключ и пустой `allowed_approvers` физически исключают подпись и выполнение GUI-мутаций из MCP).
 
 ## Документация
 

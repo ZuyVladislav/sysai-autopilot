@@ -14,6 +14,7 @@ from sysai_brain.remote_gui.backend import (
     RemoteGuiBackend,
     RemoteGuiError,
 )
+from sysai_brain.remote_gui.factory import build_remote_orchestrator
 from sysai_brain.remote_gui.models import (
     ActionOutcome,
     GuiClickAction,
@@ -33,6 +34,11 @@ from sysai_brain.remote_gui.models import (
     RemoteStepResult,
     UiElement,
     ViewportBox,
+)
+from sysai_brain.remote_gui.ocr import (
+    extract_local_ocr_text,
+    run_tesseract_ocr,
+    run_windows_winrt_ocr,
 )
 from sysai_brain.remote_gui.orchestrator import (
     DeterministicRemoteAnalyzer,
@@ -72,12 +78,23 @@ from sysai_brain.remote_gui.vision_geometry import (
     detect_viewport,
     frames_visually_changed,
 )
+from sysai_brain.remote_gui.win32_native import (
+    BoundWindow,
+    ScreenRect,
+    Win32DesktopDriver,
+    is_blank_png,
+    parse_key_combo_to_vks,
+    sanitize_window_title,
+    screen_xy_to_sendinput_abs,
+    viewport_uv_to_screen_xy,
+)
 
 __all__ = [
     "BLOCKED_APP_CATEGORIES",
     "DEFAULT_PROVIDERS",
     "GENESIS_HASH",
     "ActionOutcome",
+    "BoundWindow",
     "DeterministicRemoteAnalyzer",
     "DuplicateConnectError",
     "GuiClickAction",
@@ -115,19 +132,30 @@ __all__ = [
     "RemoteSessionInfo",
     "RemoteSessionOrchestrator",
     "RemoteStepResult",
+    "ScreenRect",
     "SingleConnectLatch",
     "UiElement",
     "ViewportBox",
     "VisualPrivacyRedactor",
+    "Win32DesktopDriver",
     "build_remote_analyzer",
+    "build_remote_orchestrator",
     "detect_blocked_app",
     "detect_screen_prompt_injection",
     "detect_ui_elements",
     "detect_viewport",
+    "extract_local_ocr_text",
     "frames_visually_changed",
     "get_provider_spec",
+    "is_blank_png",
     "normalize_target_id",
+    "parse_key_combo_to_vks",
     "redact_sensitive_screen_text",
     "resolve_provider_executable",
+    "run_tesseract_ocr",
+    "run_windows_winrt_ocr",
+    "sanitize_window_title",
+    "screen_xy_to_sendinput_abs",
     "verify_remote_audit_file",
+    "viewport_uv_to_screen_xy",
 ]

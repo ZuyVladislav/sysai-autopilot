@@ -66,10 +66,12 @@ flowchart TB
     end
 
     CLI --> OrchA
+    CLI --> OrchB
     TG --> OrchA
     TG --> OrchB
     MCP --> MCPServer
     MCPServer --> OrchA
+    MCPServer -. "Read-Only Inspect" .-> OrchB
 
     OrchA --> RB
     OrchA --> LLM
@@ -84,6 +86,13 @@ flowchart TB
     OrchB --> DB
     RPolicy --> GUI
 ```
+
+### OS Support Matrix for Live Transport B (Remote GUI)
+
+| Host OS (Operator Machine) | Live Window Capture & Local OCR | Live Fail-Closed GUI Input (`SendInput`) | Notes |
+| --- | --- | --- | --- |
+| **Windows 10 / 11** | **Native** (`ctypes` Win32 DPI-aware window binding, `PrintWindow` + `BitBlt` fallback, `Tesseract` + built-in Windows WinRT `OcrEngine`) | **Native** (foreground `HWND == target_hwnd` verification, DPI-mapped mouse/scroll, `KEYEVENTF_UNICODE` Cyrillic/Latin, allowlisted keys & recipes) | Zero proprietary plugins; works out of the box with `RustDesk`, `RuDesktop`, `AnyDesk` |
+| **Linux / macOS** | Read-Only capture fallback (`grim`/`scrot`/`import`/`screencapture` when a GUI session is active) + `Tesseract` | **Fail-closed `not_sent`** (CI & Evals use `MockRemoteGuiBackend`) | For managed Linux servers, use **Transport A (`sysai-agent` Rust binary)** |
 
 ### Real-World Family & Small-Office Scenarios (Transport B)
 1. **No sound / wrong audio device** (`remote-audio-fix.yaml`): inspects mixer/S/PDIF/Bluetooth → `gui.fix_audio` → verifies unmuted speakers.
@@ -159,11 +168,20 @@ uv run sysai remote providers
 uv run pytest -v
 ```
 
-### 3. Telegram HITL for Live Remote PCs
+### 3. CLI Inspection, Telegram HITL & Read-Only MCP for Live Remote PCs
 
-In Telegram (authorized operator `allowed_user_ids` only):
-- `/remote 123456789 нет звука` — connects once via RustDesk (default) with `SingleConnectLatch`, captures a Read-Only screenshot, masks cards/passwords/tokens locally via `VisualPrivacyRedactor`, and sends the redacted frame + diagnosis + inline buttons: `[✅ Разрешить шаг]`, `[❌ Отмена]`, `[⏹ Стоп и отключиться]`.
-- `/remote anydesk:987654321 не печатает принтер` or `/remote rudesktop:444555666 тормозит 1С`.
+- **CLI Read-Only inspection (saves redacted PNG + prints JSON diagnosis without mutations):**
+  ```bash
+  cd brain
+  # Deterministic mock test
+  uv run sysai remote inspect 123456789 --provider rudesktop --symptom "нет звука" --mock --out-png ./redacted.png
+  # Live Windows session (attach to an already open RuDesktop/RustDesk/AnyDesk window)
+  uv run sysai remote inspect --attach-running --provider rudesktop --symptom "проверка экрана" --out-png ./redacted.png
+  ```
+- **Telegram HITL (`sysai bot serve`):** when `[remote_gui] enabled = true` in `brain.toml`, `bot serve` automatically attaches `RemoteSessionOrchestrator` with Ed25519 approval keys for `allowed_user_ids`:
+  - `/remote 123456789 нет звука` — connects once via RustDesk (default) with `SingleConnectLatch`, captures a Read-Only screenshot, masks cards/passwords/tokens locally via `VisualPrivacyRedactor` + local OCR, and sends the redacted frame + diagnosis + inline buttons: `[✅ Разрешить шаг]`, `[❌ Отмена]`, `[⏹ Стоп и отключиться]`.
+  - `/remote anydesk:987654321 не печатает принтер` or `/remote rudesktop:444555666 тормозит 1С`.
+- **MCP Server (`sysai mcp serve`):** when `remote_gui.enabled = true`, exposes strictly **Read-Only** tools `sysai_remote_providers` and `sysai_remote_inspect` (ephemeral key with empty `allowed_approvers`, physically unable to sign or execute remote GUI mutations).
 
 ---
 
