@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to build and publish (e.g. v3.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-agent:
+    name: Build sysai-agent (${{ matrix.target_label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+            archive_ext: tar.gz
+          - os: windows-latest
+            target_label: windows-x86_64
+            archive_ext: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+
+      - name: Build release sysai-agent binary
+        working-directory: agent
+        run: cargo build --release --bin sysai-agent
+
+      - name: Package release archive (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp agent/target/release/sysai-agent dist/sysai-agent
+          cp LICENSE README.md README.ru.md CHANGELOG.md configs/policy.example.toml dist/
+          ARCHIVE="sysai-agent-${{ matrix.target_label }}.tar.gz"
+          tar -C dist -czf "$ARCHIVE" sysai-agent LICENSE README.md README.ru.md CHANGELOG.md policy.example.toml
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+      - name: Package release archive (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item agent/target/release/sysai-agent.exe dist/sysai-agent.exe
+          Copy-Item LICENSE, README.md, README.ru.md, CHANGELOG.md, configs/policy.example.toml dist/
+          $archive = "sysai-agent-${{ matrix.target_label }}.zip"
+          Compress-Archive -Path dist/* -DestinationPath $archive -Force
+          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD\$archive.sha256", "$hash  $archive`n")
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target_label }}
+          path: |
+            sysai-agent-${{ matrix.target_label }}.${{ matrix.archive_ext }}
+            sysai-agent-${{ matrix.target_label }}.${{ matrix.archive_ext }}.sha256
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-agent]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Assemble SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cat *.sha256 | sort > SHA256SUMS.txt
+          rm -f *.sha256
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "SysAI $TAG" \
+              --generate-notes
+          fi

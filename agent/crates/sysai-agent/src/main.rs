@@ -17,7 +17,7 @@ use crate::server::{serve_http, serve_stdio, AgentState};
 #[command(
     name = "sysai-agent",
     version,
-    about = "SysAI v2 Read-Only First endpoint agent"
+    about = "SysAI v3 Read-Only First endpoint agent"
 )]
 struct Cli {
     /// Путь к файлу политики `policy.toml` (если не указан, используется безопасный read-only профиль).
