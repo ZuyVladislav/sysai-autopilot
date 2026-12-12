@@ -155,7 +155,7 @@ async def extract_local_ocr_text(
             return text, "tesseract"
 
     # 2. На Windows 10/11 — нативный WinRT OCR (из коробки, поддерживает ru + en-US)
-    if sys.platform == "win32" and os.name == "nt" and prefer_winrt_on_windows:
+    if sys.platform == "win32" and prefer_winrt_on_windows:
         text = await run_windows_winrt_ocr(png_bytes)
         if text:
             return text, "winrt_ocr"
