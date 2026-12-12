@@ -55,6 +55,14 @@ $lines = $ocrResult.Lines | ForEach-Object { $_.Text }
 """
 
 
+def _safe_which(binary: str) -> str | None:
+    """Ищет бинарник в PATH без падения при эмуляции `sys.platform == 'win32'` на POSIX."""
+    try:
+        return shutil.which(binary)
+    except AttributeError:
+        return None
+
+
 async def run_tesseract_ocr(
     png_bytes: bytes,
     *,
@@ -63,7 +71,7 @@ async def run_tesseract_ocr(
     timeout_secs: float = 10.0,
 ) -> str:
     """Извлекает текст через локальный Tesseract CLI (без shell)."""
-    resolved = shutil.which(tesseract_bin)
+    resolved = _safe_which(tesseract_bin)
     if not resolved:
         return ""
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
@@ -96,9 +104,9 @@ async def run_windows_winrt_ocr(
 
     Путь к файлу передаётся строго через переменную окружения `SYSAI_OCR_IMG_PATH` (без интерполяции).
     """
-    if sys.platform != "win32":
+    if sys.platform != "win32" or os.name != "nt":
         return ""
-    ps_bin = shutil.which("powershell.exe") or shutil.which("powershell")
+    ps_bin = _safe_which("powershell.exe") or _safe_which("powershell")
     if not ps_bin:
         return ""
 
@@ -141,13 +149,13 @@ async def extract_local_ocr_text(
     Порядок: Tesseract (если в PATH) -> Windows WinRT OCR (на Windows 10/11) -> PNG `tEXt` чанки.
     """
     # 1. Сначала пробуем Tesseract, если установлен
-    if shutil.which(tesseract_bin):
+    if _safe_which(tesseract_bin):
         text = await run_tesseract_ocr(png_bytes, tesseract_bin=tesseract_bin)
         if text:
             return text, "tesseract"
 
     # 2. На Windows 10/11 — нативный WinRT OCR (из коробки, поддерживает ru + en-US)
-    if sys.platform == "win32" and prefer_winrt_on_windows:
+    if sys.platform == "win32" and os.name == "nt" and prefer_winrt_on_windows:
         text = await run_windows_winrt_ocr(png_bytes)
         if text:
             return text, "winrt_ocr"
