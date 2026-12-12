@@ -31,15 +31,18 @@ console = Console()
 
 app = typer.Typer(
     name="sysai",
-    help="SysAI v2 — Open-Source AI Ops / AI-сисадмин (Read-Only First + Policy-Gate).",
+    help="SysAI v3 — Open-Source AI Ops / гибридный AI-технарь (Read-Only First + Policy-Gate).",
     no_args_is_help=True,
 )
 runbook_app = typer.Typer(help="Управление и валидация YAML Runbooks.")
 host_app = typer.Typer(help="Read-Only диагностика целевых узлов.")
 plan_app = typer.Typer(help="Просмотр, подтверждение и отклонение планов ремонта (HITL).")
-mcp_app = typer.Typer(help="MCP-сервер SysAI v2.")
-bot_app = typer.Typer(help="Telegram HITL-бот SysAI v2.")
+mcp_app = typer.Typer(help="MCP-сервер SysAI v3.")
+bot_app = typer.Typer(help="Telegram HITL-бот SysAI v3.")
 eval_app = typer.Typer(help="Автоматический стенд оценки стабильности (multi-run + worst-case).")
+remote_app = typer.Typer(
+    help="Управление и аудит удалённых GUI-сессий (RustDesk/AnyDesk/RuDesktop)."
+)
 
 app.add_typer(runbook_app, name="runbook")
 app.add_typer(host_app, name="host")
@@ -47,11 +50,12 @@ app.add_typer(plan_app, name="plan")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(bot_app, name="bot")
 app.add_typer(eval_app, name="eval")
+app.add_typer(remote_app, name="remote")
 
 
 @app.callback()
 def main_callback() -> None:
-    """Точка входа CLI SysAI v2."""
+    """Точка входа CLI SysAI v3."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -91,8 +95,9 @@ def runbook_list(
 ) -> None:
     """Показать загруженные Runbooks."""
     reg = RunbookRegistry.load_dir(directory)
-    table = Table(title="SysAI v2 Runbooks")
+    table = Table(title="SysAI v3 Runbooks")
     table.add_column("ID")
+    table.add_column("Транспорт")
     table.add_column("Версия")
     table.add_column("ОС")
     table.add_column("Шагов RO")
@@ -100,6 +105,7 @@ def runbook_list(
     for rb in reg.list_all():
         table.add_row(
             rb.id,
+            rb.transport,
             rb.version,
             ", ".join(rb.os_targets),
             str(len(rb.read_only_steps)),
@@ -206,7 +212,7 @@ def plan_list(
     """Показать историю планов ремонта."""
     cfg = BrainConfig.from_file(config)
     store = SQLiteStore(cfg.brain.db_path)
-    table = Table(title="Планы ремонта SysAI v2")
+    table = Table(title="Планы ремонта SysAI v3")
     table.add_column("Plan ID")
     table.add_column("Хост")
     table.add_column("Действие")
@@ -316,7 +322,7 @@ def plan_reject(
 def mcp_serve(
     config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
 ) -> None:
-    """Запустить MCP-сервер SysAI v2 поверх stdio."""
+    """Запустить MCP-сервер SysAI v3 поверх stdio."""
     from sysai_brain.mcp_server import build_fastmcp_server
 
     cfg = BrainConfig.from_file(config)
@@ -324,12 +330,69 @@ def mcp_serve(
     mcp.run()
 
 
+def build_telegram_bot_from_config(
+    cfg: BrainConfig,
+    sender: object,
+    *,
+    use_mock_remote: bool = False,
+) -> object:
+    """Собирает `TelegramHitlBot` (Transport A + автоподключение Transport B при `remote_gui.enabled`)."""
+    from typing import cast
+
+    from sysai_brain.interfaces.telegram.bot import TelegramApiSender, TelegramHitlBot
+    from sysai_brain.remote_gui import RemoteSessionOrchestrator, build_remote_orchestrator
+
+    store = SQLiteStore(cfg.brain.db_path)
+    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
+    llm = build_llm_provider(cfg.llm)
+    priv = load_private_key(cfg.approval.private_key_path)
+
+    approvers = list(cfg.approval.allowed_approvers)
+    for uid in cfg.telegram.allowed_user_ids:
+        tg_actor = f"telegram:{uid}"
+        if tg_actor not in approvers:
+            approvers.append(tg_actor)
+
+    broker = ApprovalBroker(
+        store=store,
+        private_key=priv,
+        key_id=cfg.approval.key_id,
+        allowed_approvers=approvers,
+        ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+    engine = InvestigationEngine(
+        store=store,
+        runbooks=runbooks,
+        llm=llm,
+        approval_broker=broker,
+        approval_ttl_secs=cfg.brain.approval_ttl_secs,
+    )
+
+    remote_orch: RemoteSessionOrchestrator | None = None
+    if cfg.remote_gui.enabled:
+        remote_orch = build_remote_orchestrator(
+            cfg,
+            private_key=priv,
+            use_mock=use_mock_remote,
+        )
+
+    return TelegramHitlBot(
+        config=cfg,
+        store=store,
+        engine=engine,
+        broker=broker,
+        sender=cast(TelegramApiSender, sender),
+        remote_orchestrator=remote_orch,
+    )
+
+
 @bot_app.command("serve")
 def bot_serve(
     config: Path = typer.Option(Path("./configs/brain.example.toml"), "--config", "-c"),
 ) -> None:
-    """Запустить Telegram HITL-бота (long-polling)."""
+    """Запустить Telegram HITL-бота (long-polling, Transport A + Transport B)."""
     import os
+    from typing import cast
 
     from sysai_brain.interfaces.telegram.bot import HttpxTelegramSender, TelegramHitlBot
 
@@ -342,32 +405,8 @@ def bot_serve(
         )
         raise typer.Exit(code=1)
 
-    store = SQLiteStore(cfg.brain.db_path)
-    runbooks = RunbookRegistry.load_dir(cfg.brain.runbooks_dir)
-    llm = build_llm_provider(cfg.llm)
-    priv = load_private_key(cfg.approval.private_key_path)
-    broker = ApprovalBroker(
-        store=store,
-        private_key=priv,
-        key_id=cfg.approval.key_id,
-        allowed_approvers=cfg.approval.allowed_approvers,
-        ttl_secs=cfg.brain.approval_ttl_secs,
-    )
-    engine = InvestigationEngine(
-        store=store,
-        runbooks=runbooks,
-        llm=llm,
-        approval_broker=broker,
-        approval_ttl_secs=cfg.brain.approval_ttl_secs,
-    )
     sender = HttpxTelegramSender(token)
-    bot = TelegramHitlBot(
-        config=cfg,
-        store=store,
-        engine=engine,
-        broker=broker,
-        sender=sender,
-    )
+    bot = cast(TelegramHitlBot, build_telegram_bot_from_config(cfg, sender))
     asyncio.run(bot.run_polling(sender))
 
 
@@ -421,6 +460,208 @@ def eval_run(
     typer.echo(render_markdown_scorecard(report))
     if not report.release_gate_passed:
         raise typer.Exit(code=1)
+
+
+@remote_app.command("audit-verify")
+def remote_audit_verify(
+    log: Path = typer.Option(
+        Path("./sysai-remote-audit.jsonl"),
+        "--log",
+        help="Путь к JSONL журналу аудита удалённых GUI-сессий",
+    ),
+) -> None:
+    """Проверить целостность SHA-256 hash-chain журнала удалённых GUI-сессий."""
+    from sysai_brain.remote_gui import verify_remote_audit_file
+
+    report = verify_remote_audit_file(log)
+    typer.echo(report.model_dump_json(indent=2))
+    if not report.valid:
+        raise typer.Exit(code=1)
+
+
+@remote_app.command("providers")
+def remote_providers() -> None:
+    """Показать зарегистрированные Remote GUI провайдеры и их статус в локальном PATH."""
+    from sysai_brain.remote_gui import DEFAULT_PROVIDERS, resolve_provider_executable
+
+    table = Table(title="SysAI v3 Remote GUI Providers")
+    table.add_column("ID")
+    table.add_column("Провайдер")
+    table.add_column("Open-Source")
+    table.add_column("Env Override")
+    table.add_column("Обнаружен локально")
+    for pid, spec in DEFAULT_PROVIDERS.items():
+        exe = resolve_provider_executable(spec)
+        table.add_row(
+            pid,
+            spec.display_name,
+            "yes" if spec.open_source else "no",
+            spec.env_exe_var,
+            exe or "не найден",
+        )
+    console.print(table)
+
+
+@remote_app.command("inspect")
+def remote_inspect(
+    target_id: str = typer.Argument(
+        "",
+        help="ID/IP удалённого ПК (необязателен при --attach-running)",
+    ),
+    provider: str = typer.Option(
+        "rustdesk",
+        "--provider",
+        "-p",
+        help="Remote GUI провайдер: rustdesk | anydesk | rudesktop",
+    ),
+    symptom: str = typer.Option(
+        ...,
+        "--symptom",
+        "-s",
+        help="Описание симптома пользователя для Read-Only диагностики",
+    ),
+    platform: str = typer.Option(
+        "windows",
+        "--platform",
+        help="ОС удалённого ПК: windows | macos | linux",
+    ),
+    config: Path | None = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Путь к brain.toml (если не задан — используются безопасные дефолты)",
+    ),
+    out_png: Path = typer.Option(
+        Path("./remote_inspect_redacted.png"),
+        "--out-png",
+        help="Путь для сохранения замазанного PNG после VisualPrivacyRedactor",
+    ),
+    mock: bool = typer.Option(
+        False,
+        "--mock",
+        help="Использовать MockRemoteGuiBackend (для тестов/CI без живого ПК)",
+    ),
+    attach_running: bool = typer.Option(
+        False,
+        "--attach-running",
+        help="Привязаться к уже открытому окну провайдера (Windows) без нового connect",
+    ),
+    keep_open: bool = typer.Option(
+        False,
+        "--keep-open",
+        help="Не вызывать disconnect после завершения Read-Only инспекции",
+    ),
+) -> None:
+    """Read-Only инспекция удалённого экрана: захват, Privacy Redactor, OCR и JSON-диагноз без мутаций."""
+    from typing import cast
+
+    from sysai_brain.remote_gui import (
+        DEFAULT_PROVIDERS,
+        MockRemoteMachineState,
+        RemotePlatform,
+        build_remote_orchestrator,
+    )
+
+    prov_clean = provider.strip().lower()
+    if prov_clean not in DEFAULT_PROVIDERS:
+        typer.echo(
+            f"Ошибка: неизвестный провайдер '{provider}' (ожидается rustdesk|anydesk|rudesktop)",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    plat_clean = platform.strip().lower()
+    if plat_clean not in {"windows", "macos", "linux"}:
+        typer.echo(f"Ошибка: неизвестная ОС '{platform}' (ожидается windows|macos|linux)", err=True)
+        raise typer.Exit(code=2)
+    if not attach_running and not target_id.strip():
+        typer.echo("Ошибка: укажите target_id или флаг --attach-running", err=True)
+        raise typer.Exit(code=2)
+    if attach_running and mock:
+        typer.echo("Ошибка: --attach-running нельзя комбинировать с --mock", err=True)
+        raise typer.Exit(code=2)
+
+    cfg = BrainConfig.from_file(config) if config is not None else BrainConfig()
+    if config is None:
+        default_rb = Path("./runbooks")
+        if not default_rb.is_dir() and Path("../runbooks").is_dir():
+            cfg.brain.runbooks_dir = Path("../runbooks")
+
+    mock_state: MockRemoteMachineState | None = None
+    if mock:
+        sym_low = symptom.lower()
+        mock_state = MockRemoteMachineState(
+            audio_muted=("звук" in sym_low or "audio" in sym_low),
+            printer_spooler_status="stopped"
+            if ("принтер" in sym_low or "spooler" in sym_low)
+            else "running",
+            printer_offline=("принтер" in sym_low or "spooler" in sym_low),
+            disk_c_free_gb=2.1 if ("диск" in sym_low or "temp" in sym_low) else 42.0,
+            dns_broken=("dns" in sym_low or "госуслуг" in sym_low),
+            app_1c_frozen=("1с" in sym_low or "1c" in sym_low),
+            uac_prompt_visible=("uac" in sym_low),
+        )
+
+    orch = build_remote_orchestrator(
+        cfg,
+        use_mock=mock,
+        mock_state=mock_state,
+        read_only_ephemeral_key=True,
+    )
+    prov_id = prov_clean
+    plat_id = cast(RemotePlatform, plat_clean)
+
+    async def _run() -> dict[str, object]:
+        if attach_running:
+            report = await orch.attach_and_inspect(
+                provider=prov_id,
+                symptom=symptom,
+                remote_platform=plat_id,
+                actor="cli:remote_inspect",
+            )
+        else:
+            report = await orch.connect_and_inspect(
+                provider=prov_id,
+                target_id=target_id,
+                symptom=symptom,
+                remote_platform=plat_id,
+                actor="cli:remote_inspect",
+            )
+        try:
+            out_png.parent.mkdir(parents=True, exist_ok=True)
+            out_png.write_bytes(report.redacted_frame.redacted_png_bytes)
+            return {
+                "read_only": True,
+                "session": report.session.model_dump(mode="json"),
+                "capture_id": report.capture_id,
+                "runbook_id": report.runbook_id,
+                "state": report.state,
+                "ui_elements_count": report.ui_elements_count,
+                "redacted_png_path": str(out_png),
+                "privacy": {
+                    "redacted_sha256": report.redacted_frame.redacted_sha256,
+                    "redacted_regions_count": report.redacted_frame.redacted_regions_count,
+                    "redacted_text_count": report.redacted_frame.redacted_text_count,
+                    "privacy_flags": report.redacted_frame.privacy_flags,
+                    "blocked_app_category": report.redacted_frame.blocked_app_category,
+                    "cleaned_ocr_preview": report.redacted_frame.cleaned_ocr_text[:600],
+                },
+                "diagnosis": report.diagnosis.model_dump(mode="json"),
+                "proposed_plan": (
+                    report.proposed_plan.model_dump(mode="json")
+                    if report.proposed_plan is not None
+                    else None
+                ),
+                "audit_entry_hash": report.audit_entry_hash,
+            }
+        finally:
+            if not keep_open:
+                await orch.disconnect_session(
+                    session_id=report.session.session_id,
+                    actor="cli:remote_inspect",
+                )
+
+    result = asyncio.run(_run())
+    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

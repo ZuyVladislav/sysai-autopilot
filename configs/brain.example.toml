@@ -30,6 +30,16 @@ enabled = false
 bot_token_env = "TELEGRAM_BOT_TOKEN"
 allowed_user_ids = []
 
+[remote_gui]
+enabled = false
+# Open-source default: "rustdesk" | "anydesk" | "rudesktop"
+default_provider = "rustdesk"
+session_timeout_secs = 900
+audit_log_path = "./sysai-remote-audit.jsonl"
+replay_db_path = "./sysai-remote-nonces.jsonl"
+allow_uac_handling = true
+allow_safe_reboot = true
+
 [[hosts]]
 host_id = "local-node"
 transport = "stdio"

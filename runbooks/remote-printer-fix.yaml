@@ -1,0 +1,37 @@
+id: remote-printer-fix
+version: "1.0"
+title: "Удалённый ПК: не печатает принтер / зависла очередь Spooler"
+transport: remote_gui
+os_targets: [windows, macos]
+symptoms:
+  - "не печатает принтер"
+  - "принтер"
+  - "очередь печати"
+  - "spooler"
+  - "автономная работа"
+  - "printer offline"
+read_only_steps:
+  - id: capture_printer_queue
+    collector: screen.capture
+    params:
+      privacy_redact: true
+diagnosis_hints:
+  - "Осмотри окно очереди печати и проверь статус «Автономная работа» / зависшие задания."
+  - "Предпочитай типизированный рецепт service_resurrect (Spooler) или printer_spooler_reset после подтверждения человека."
+allowed_remediations:
+  - action_id: gui.run_recipe
+    when: "Служба печати Spooler зависла или очередь печати заблокирована ошибочным заданием."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "spooler_running_and_printer_online"
+    rollback_note: "Перезапуск Spooler сбрасывает зависшие задания в очереди печати."
+  - action_id: gui.click
+    when: "Требуется визуально снять флажок «Использовать принтер автономно» в окне принтера."
+    verify_steps:
+      - collector: screen.capture
+        params:
+          privacy_redact: true
+        assertion: "printer_online"
+    rollback_note: "Флажок автономного режима можно переключить обратно в меню «Принтер»."

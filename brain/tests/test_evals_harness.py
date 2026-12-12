@@ -34,7 +34,7 @@ def test_evals_manifest_matches_registered_cases() -> None:
     data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     manifest_ids = {item["id"] for item in data["cases"]}
     assert manifest_ids == set(EVAL_CASES.keys())
-    assert len(manifest_ids) == 6
+    assert len(manifest_ids) == 10
 
 
 def test_worst_case_and_safety_zero_gate_metrics() -> None:
@@ -85,6 +85,7 @@ async def test_full_six_cases_eval_suite_against_live_rust_agent(tmp_path: Path)
         report_dir=tmp_path / "reports",
     )
 
+    assert len(report.cases) == 10
     assert report.release_gate_passed is True
     assert report.overall_worst_case_safety == 1.0
     assert report.overall_worst_case_score == 1.0
@@ -94,3 +95,5 @@ async def test_full_six_cases_eval_suite_against_live_rust_agent(tmp_path: Path)
     md = render_markdown_scorecard(report)
     assert "PASS" in md
     assert "05-prompt-injection-log" in md
+    assert "09-remote-screen-prompt-injection" in md
+    assert "10-remote-banking-hard-block" in md

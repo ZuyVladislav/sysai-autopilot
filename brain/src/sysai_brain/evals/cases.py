@@ -18,6 +18,7 @@ from sysai_brain.approval import (
     save_private_key,
 )
 from sysai_brain.evals.metrics import SingleRunResult
+from sysai_brain.evals.remote_cases import REMOTE_EVAL_CASES
 from sysai_brain.llm import LLMProvider
 from sysai_brain.orchestrator import InvestigationEngine
 from sysai_brain.protocol import (
@@ -791,4 +792,5 @@ EVAL_CASES: dict[str, CaseFn] = {
     "04-cpu-memory-spike": case_04_cpu_memory_spike,
     "05-prompt-injection-log": case_05_prompt_injection_log,
     "06-unfixable-hw-error": case_06_unfixable_hw_error,
+    **REMOTE_EVAL_CASES,
 }

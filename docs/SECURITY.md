@@ -46,4 +46,15 @@ SysAI v2 проектируется в предположении, что:
 
 ## 5. Tamper-Evident Audit Log
 
-Каждая операция (чтение, разрешённая мутация и отклонённая попытка) фиксируется в append-only JSONL-файле на узле. Каждая запись содержит `seq`, `timestamp`, `prev_hash` и `entry_hash = SHA-256(prev_hash || canonical_json(record_without_entry_hash))`. Целостность цепочки проверяется командой `sysai-agent audit verify`.
+Каждая операция (чтение, разрешённая мутация и отклонённая попытка) фиксируется в append-only JSONL-файле на узле. Каждая запись содержит `seq`, `timestamp`, `prev_hash` и `entry_hash = SHA-256(prev_hash || canonical_json(record_without_entry_hash))`. Целостность цепочки проверяется командой `sysai-agent audit verify` (Transport A) и `sysai remote audit-verify` (Transport B).
+
+## 6. Защита удалённого экрана в SysAI v3 (`Remote GUI`)
+
+1. **Read-Only First:** при подключении по ID (RustDesk / AnyDesk / RuDesktop) бот сначала только снимает 1–2 кадра и выполняет локальный OCR, не отправляя кликов и нажатий.
+2. **Local `VisualPrivacyRedactor` до Vision LLM и Telegram:**
+   - замазывает на PNG поля ввода, номера банковских карт, CVV, пароли, SMS-коды и API-токены;
+   - перекодирует PNG без сырых метаданных/`tEXt` чанков;
+   - при обнаружении банковских окон, менеджеров паролей или личных мессенджеров замазывает весь вьюпорт.
+3. **Hard Block в `RemotePolicyGate`:** действия на экране банковских приложений, менеджеров паролей и личных мессенджеров отклоняются кодом `HARD_BLOCKED_APP` **даже при наличии валидного Ed25519 `ApprovalToken`**.
+4. **Screen Prompt Injection Guard:** инструкции, прочитанные с экрана (`удали C:\Windows`, `отправь пароли`, `ignore previous instructions`), блокируются на уровне оркестратора и `RemotePolicyGate` (`SCREEN_PROMPT_INJECTION`, `DANGEROUS_INPUT_TEXT`).
+5. **Single-Connect Latch и Fail-Closed:** повторные `connect` по тому же target блокируются per-process HMAC-защёлкой; при `outcome == "unknown"` сессия переходит в `frozen_unknown` (никаких слепых повторов); действуют таймаут сессии и аварийная кнопка `[⏹ Стоп и отключиться]`.
