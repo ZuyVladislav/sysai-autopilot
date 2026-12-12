@@ -62,7 +62,7 @@ class FakeAgentClient(AgentClient):
     async def get_info(self) -> AgentInfo:
         return AgentInfo(
             protocol_version="1.0",
-            agent_version="0.1.0",
+            agent_version="3.0.0",
             host_id=self.host_id,
             os="linux",
             arch="x86_64",

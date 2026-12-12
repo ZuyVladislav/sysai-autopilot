@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sysai-brain"
-version = "0.1.0"
-description = "SysAI v2 Control & Reasoning Plane (LLM orchestrator, Runbooks, Approval Broker, MCP, CLI, Telegram)"
+version = "3.0.0"
+description = "SysAI v3 Control & Reasoning Plane (LLM orchestrator, Remote GUI, Privacy Redactor, Runbooks, Approval Broker, MCP, CLI, Telegram)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }

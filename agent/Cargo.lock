@@ -1092,7 +1092,7 @@ checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
 
 [[package]]
 name = "sysai-agent"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "axum",
  "base64",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-audit"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "chrono",
  "serde",
@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-collectors"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-executors"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-policy"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-protocol"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "chrono",
  "hex",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "sysai-redactor"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "regex",
  "serde_json",
